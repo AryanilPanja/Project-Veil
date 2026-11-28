@@ -32,13 +32,14 @@ Changes in the veil-macos fork of Project Veil by Aryanil Panja.
   sends the agent back once. Secret files and secret-looking values are removed first.
 - `veil agent-guard install` sets `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`,
   `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY` and `DISABLE_FEEDBACK_COMMAND` for the project.
-- `veil agent-guard doctor`: checks the hooks, sandbox, telemetry opt-outs, OpenTelemetry
+- `veil agent-guard doctor`: checks the hooks (including interpreter path existence and
+  `CLAUDE.md`/`AGENTS.md` notice blocks), sandbox, telemetry opt-outs, OpenTelemetry
   prompt export, transcript retention (`cleanupPeriodDays`) and the second reviewer.
 - `SECURITY.md`, `CONTRIBUTING.md`, `docs/release.md`.
 - An ASCII banner for interactive `veil` and `veil --help`.
 - PNG and JPEG images on the clipboard lose their metadata (EXIF, GPS, XMP, PNG text chunks,
   data after the image end, JFIF thumbnails); TIFF, HEIC, GIF, WebP and BMP on macOS are
-  converted to PNG first. When other formats are offered beside the image, only the cleaned
+  converted to PNG first, with EXIF orientation baked into the pixels. When other formats are offered beside the image, only the cleaned
   image is written back. On Linux a GIF, WebP or BMP offered alone is left unchanged.
 - Images over 100 megapixels (or 32768 pixels on a side) are refused before ImageIO decodes them
   on macOS. A PNG with an unknown critical chunk is refused. An RTF numeric parameter longer
