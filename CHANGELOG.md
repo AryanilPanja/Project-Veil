@@ -20,11 +20,40 @@ Changes in the veil-macos fork of Project Veil by Aryanil Panja.
   - sanitize-then-paste (`veil clip paste`) via CoreGraphics `CGEventPost` (`Cmd+V`, with Accessibility check and modifier-release wait);
   - menu-bar status and quick-toggle accessory app (`veil menubar`) via AppKit `NSStatusBar` over ctypes.
 - `veil audit --format json`: machine-readable value-free JSON findings (`line`, `column`, `path`, `kind`).
+- `veil agent-guard`: Claude Code hooks that block coding agents from veil's key, persona,
+  clipboard and kill switch, and review their diffs for removed or weakened tests, changed
+  evaluation code and destructive git commands (`docs/agent-guard.md`).
+- Tracked Claude Code settings for the guard (`contrib/agent-guard/claude-settings.json`):
+  deny rules plus the OS sandbox with no unsandboxed escape.
+- agent-guard second-model review (`[second_review]` in `.veil-agent-guard.toml`, or
+  `veil agent-guard review --second`): Gemini through the Antigravity CLI (`agy`) reads the
+  session's diff, the user's requests and the agent's final message, and reports work not
+  done, claims the diff doesn't support, silently dropped steps and fake data. A HIGH finding
+  sends the agent back once. Secret files and secret-looking values are removed first.
+- `veil agent-guard install` sets `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`,
+  `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY` and `DISABLE_FEEDBACK_COMMAND` for the project.
+- `veil agent-guard doctor`: checks the hooks (including interpreter path existence and
+  `CLAUDE.md`/`AGENTS.md` notice blocks), sandbox, telemetry opt-outs, OpenTelemetry
+  prompt export, transcript retention (`cleanupPeriodDays`) and the second reviewer.
+- agent-guard hardening after review: hooks run as `python -I -m veil agent-guard hook ...`
+  (isolated mode); `doctor` warns about an editable or in-project veil and about a set
+  `test_command`, which runs unsandboxed; Linux secret locations (`~/.local/share/veil`,
+  `$XDG_RUNTIME_DIR/veil`, `/run/user/*/veil`, `store.db`), keyring and D-Bus tools and
+  `veil install-shortcuts` are blocked; the Edit and Write tools may add to test files but not
+  remove from them; `install` keeps a `.bak`, records what it added so `uninstall` removes
+  exactly that, and writes `CLAUDE.md`/`AGENTS.md` only with `--notice`; the second-model
+  request goes to `agy` on stdin and model text is kept out of notifications and terminal
+  output; high findings exit with `FINDINGS` (1).
+- agent-guard second review round: `install` refuses a veil that is an editable install or
+  imported from inside the project (exit 2) unless `--allow-editable` is passed, and `doctor`
+  checks the interpreter recorded in the hooks; absolute `/run/user` permission rules use the
+  `//` form; only `keyring get`, `keyring set` and `keyring del` are blocked, so
+  `grep keyring src/` runs; the docs say the sandbox does not cover the clipboard.
 - `SECURITY.md`, `CONTRIBUTING.md`, `docs/release.md`.
 - An ASCII banner for interactive `veil` and `veil --help`.
 - PNG and JPEG images on the clipboard lose their metadata (EXIF, GPS, XMP, PNG text chunks,
   data after the image end, JFIF thumbnails); TIFF, HEIC, GIF, WebP and BMP on macOS are
-  converted to PNG first. When other formats are offered beside the image, only the cleaned
+  converted to PNG first, with EXIF orientation baked into the pixels. When other formats are offered beside the image, only the cleaned
   image is written back. On Linux a GIF, WebP or BMP offered alone is left unchanged.
 - Images over 100 megapixels (or 32768 pixels on a side) are refused before ImageIO decodes them
   on macOS. A PNG with an unknown critical chunk is refused. An RTF numeric parameter longer
