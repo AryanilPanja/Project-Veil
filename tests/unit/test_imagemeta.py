@@ -170,7 +170,48 @@ class TestJpegStrip:
         assert res.data == data
 
 
+    def test_jfif_thumbnail_is_dropped(self):
+        head = b"JFIF\x00\x01\x01\x01\x00\x48\x00\x48"
+        jfif = jpeg_seg(0xE0, head + b"\x02\x02" + b"Jane Doe thumb")
+        data, entropy = build_jpeg(jfif)
+        res = strip(data, ImageFormat.JPEG)
+        assert res.removed == 1
+        assert b"Jane Doe" not in res.data
+        assert entropy in res.data
+        payload = walk_jpeg_markers(res.data)[0][1]
+        assert payload == head + b"\x00\x00"
+        assert len(payload) == 14
+        assert strip(res.data, ImageFormat.JPEG).removed == 0
+
+    def test_truncated_jfif_is_dropped(self):
+        data, _ = build_jpeg(jpeg_seg(0xE0, b"JFIF\x00\x01\x01"))
+        res = strip(data, ImageFormat.JPEG)
+        assert res.removed == 1
+        assert 0xE0 not in [m for m, _ in walk_jpeg_markers(res.data)]
+
+    def test_adobe_segment_is_trimmed_to_twelve_bytes(self):
+        adobe = jpeg_seg(0xEE, b"Adobe\x00\x64\x00\x00\x00\x00\x01" + b"Jane Doe")
+        data, _ = build_jpeg(adobe)
+        res = strip(data, ImageFormat.JPEG)
+        assert res.removed == 1
+        assert b"Jane Doe" not in res.data
+        payload = walk_jpeg_markers(res.data)[0][1]
+        assert payload == b"Adobe\x00\x64\x00\x00\x00\x00\x01"
+        assert strip(res.data, ImageFormat.JPEG).removed == 0
+
+
 class TestMalformedAndLimits:
+    def test_unknown_critical_png_chunk_is_refused(self):
+        data, _ = build_png((b"ZZZZ", b"Jane Doe"))
+        with pytest.raises(ImageError, match="critical chunk"):
+            strip(data, ImageFormat.PNG)
+
+    def test_unknown_ancillary_png_chunk_is_still_dropped(self):
+        data, _ = build_png((b"zzzz", b"Jane Doe"))
+        res = strip(data, ImageFormat.PNG)
+        assert res.removed == 1
+        assert b"Jane Doe" not in res.data
+
     def test_image_error_is_veil_error_with_clipboard_exit(self):
         err = ImageError("bad image")
         assert isinstance(err, VeilError)

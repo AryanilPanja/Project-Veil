@@ -3,6 +3,10 @@
 Only structurally verified images are returned; any malformed chunk, CRC mismatch, truncated
 segment, length overflow, nested SOI, or missing EOI raises `ImageError` without returning
 partial output. Image size is bounded at 64 MiB (`MAX_IMAGE_BYTES`).
+
+Kept whole: ICC profiles (PNG `iCCP`, JPEG APP2), because they set the colours. Their free-text
+description can name the capture device or software; veil does not rewrite profiles. A PNG with
+an unknown critical chunk is refused rather than copied with part of it missing.
 """
 
 import struct
@@ -38,6 +42,9 @@ _JPEG_KEEP_DIRECT = frozenset({
 })  # fmt: skip
 _JPEG_DROP_DIRECT = frozenset({*range(0xE3, 0xEE), 0xEF, 0xFE})  # APP3..APP13, APP15, COM
 _JPEG_VALID_SEGMENTS = _JPEG_KEEP_DIRECT | _JPEG_DROP_DIRECT | {0xDA, 0xE0, 0xE1, 0xE2, 0xEE}
+
+_JFIF_PAYLOAD = 14  # "JFIF\0", version, units, densities, thumbnail size
+_ADOBE_PAYLOAD = 12  # "Adobe", version, two flag words, colour transform
 
 _EXIF_HEADER = b"Exif\x00\x00"
 _ORIENTATION_TAG = 0x0112
@@ -114,6 +121,8 @@ def _strip_png(data: bytes) -> StripResult:
         end = offset + 12 + length
         if chunk_type in _PNG_KEEP:
             kept.append(data[offset:end])
+        elif chunk_type[0] < 97:  # upper case first letter: a critical chunk we cannot vet
+            raise ImageError("unsupported PNG: unknown critical chunk")
         else:
             removed += 1
         offset = end
@@ -196,8 +205,15 @@ def _strip_jpeg(data: bytes) -> StripResult:
             kept.append(segment)
             kept.append(data[scan_start:pos])
         elif marker == 0xE0:
-            if payload.startswith(b"JFIF\x00"):
-                kept.append(segment)
+            if payload.startswith(b"JFIF\x00") and len(payload) >= _JFIF_PAYLOAD:
+                # Keep version, density and units; zero the thumbnail size and drop the
+                # thumbnail itself, which can show the uncropped original.
+                plain = payload[: _JFIF_PAYLOAD - 2] + b"\x00\x00"
+                if plain == payload:
+                    kept.append(segment)
+                else:
+                    kept.append(jpeg_segment(0xE0, plain))
+                    removed += 1
             else:
                 removed += 1
         elif marker == 0xE1:
@@ -220,8 +236,13 @@ def _strip_jpeg(data: bytes) -> StripResult:
             else:
                 removed += 1
         elif marker == 0xEE:
-            if payload.startswith(b"Adobe"):
-                kept.append(segment)
+            if payload.startswith(b"Adobe") and len(payload) >= _ADOBE_PAYLOAD:
+                # Version, flags and colour transform only; anything after is free-form.
+                if len(payload) == _ADOBE_PAYLOAD:
+                    kept.append(segment)
+                else:
+                    kept.append(jpeg_segment(0xEE, payload[:_ADOBE_PAYLOAD]))
+                    removed += 1
             else:
                 removed += 1
         elif marker in _JPEG_DROP_DIRECT:
@@ -240,6 +261,10 @@ def _strip_jpeg(data: bytes) -> StripResult:
     if removed == 0:
         return StripResult(data, 0)
     return StripResult(_JPEG_SOI + b"".join(kept), removed)
+
+
+def jpeg_segment(marker: int, payload: bytes) -> bytes:
+    return b"\xff" + bytes((marker,)) + struct.pack(">H", 2 + len(payload)) + payload
 
 
 def _exif_orientation(payload: bytes) -> int | None:
