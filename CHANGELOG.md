@@ -53,3 +53,21 @@ Changes in the veil-macos fork of Project Veil by Aryanil Panja.
 - Reading a FIFO or `/dev/zero` as input read without a limit.
 - argparse errors echoed the value of `--version=<value>`.
 - Test ids are deterministic, so `pytest -n auto` works.
+- macOS watcher: a copy made while a sanitize ran could be absorbed and left unsanitized; the
+  change count is now taken before the sanitize.
+- macOS: `runtime_dir()` ran `mount` and `hdiutil info` on every call; the verified RAM disk is
+  now cached per process and re-checked by device and inode. With `XDG_RUNTIME_DIR` set, a
+  missing `/proc/self/mountinfo` falls back to the RAM disk instead of raising.
+- macOS: `veil status` could say ON for a launchd agent that was loaded but crash-looping; the
+  agent counts as running only with `state = running`, and `veil status` warns when veil is ON
+  but the agent is not running.
+- macOS: `veil install-shortcuts` no longer signs by default and no longer prints the data
+  folder path; `--sign` is the opt-in that contacts Apple's signing servers. Tests can no longer
+  reach the real `/usr/bin/shortcuts`.
+- macOS: text offered only as `public.utf16-plain-text` was left unsanitized; it is now read
+  and sanitized.
+- macOS menu bar: each refresh drains an autorelease pool, and errors go through
+  `ui.report_error`.
+- CI: the macOS job runs the dependency audit; `pytest-timeout` is dropped; `uv.lock` is
+  regenerated with uv 0.12.24.
+

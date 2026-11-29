@@ -145,7 +145,9 @@ def test_perform_action_watcher_failure_notifies_without_raising(
     assert notifications[-1].summary == "veil"
 
 
-def test_veil_error_goes_through_report_error(monkeypatch, copy_watcher, switch_timers, notifications):
+def test_veil_error_goes_through_report_error(
+    monkeypatch, copy_watcher, switch_timers, notifications
+):
     reported: list[VeilError] = []
     monkeypatch.setattr(menubar.ui, "report_error", reported.append)
     copy_watcher.can_start = False

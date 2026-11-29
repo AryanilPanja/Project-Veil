@@ -29,7 +29,6 @@ dev = [
     "ruff>=0.17",
     "pytest-testmon>=2.4.1",
     "pytest-xdist>=3.8.0",
-    "pytest-timeout>=2.4.0",
     # The Linux code paths are tested on every platform (fake buses and keyrings).
     "secretstorage>=3.3",
     "jeepney>=0.8,<1",

@@ -105,6 +105,11 @@ jobs:
       - name: Install dependencies (exactly as locked)
         run: uv sync --locked
 
+      - name: Dependency audit
+        run: |
+          uv export --frozen --no-hashes --no-emit-project --output-file /tmp/veil-requirements.txt
+          uvx pip-audit==2.9.0 -r /tmp/veil-requirements.txt
+
       - name: Lint
         run: uv run ruff check .
 

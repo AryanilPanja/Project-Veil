@@ -276,7 +276,8 @@ def test_on_timer_check_reports_a_loaded_but_stopped_agent(tmp_path):
     now = killswitch.utc_now()
     killswitch.write(config, killswitch.Switch(True, now, None))
     message = killswitch.on_timer("check", config, watcher, killswitch.WatcherClock(), now)
-    assert message is not None and message.summary == "veil isn't running"
+    assert message is not None
+    assert message.summary == "veil isn't running"
 
 
 def test_detect_on_macos(monkeypatch):

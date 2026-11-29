@@ -73,7 +73,7 @@ _verified: tuple[Path, int, int] | None = None  # (mount point, st_dev, st_ino) 
 
 def _identity(point: Path) -> tuple[int, int] | None:
     try:
-        info = os.stat(point)
+        info = point.stat()
     except OSError:
         return None
     return info.st_dev, info.st_ino
