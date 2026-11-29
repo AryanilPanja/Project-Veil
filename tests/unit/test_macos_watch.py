@@ -164,9 +164,13 @@ def agent(tmp_path, codes=None):
         calls.append(list(argv))
         return (codes or {}).get(argv[1], 0)
 
+    def capture(argv):
+        calls.append(list(argv))
+        return (codes or {}).get(argv[1], 0), LAUNCHCTL_RUNNING
+
     watcher = killswitch.LaunchdWatcher(
         tmp_path / "LaunchAgents", python="/opt/py 3/python", env={"XDG_CONFIG_HOME": "/x y"},
-        uid=501, run=run,
+        uid=501, run=run, capture=capture,
     )  # fmt: skip
     return watcher, calls
 
@@ -203,6 +207,76 @@ def test_stop_removes_plist_before_bootout(tmp_path):
     watcher._run = lambda argv: seen.append(watcher.plist_path.exists()) or 0
     watcher.stop()
     assert seen == [False]
+
+
+LAUNCHCTL_RUNNING = """gui/501/io.github.veil.watch = {
+\tactive count = 1
+\tpath = /Users/x/Library/LaunchAgents/io.github.veil.watch.plist
+\tstate = running
+
+\tprogram = /opt/py/python
+\tpid = 4242
+\tproperties = keepalive | runatload
+}
+"""
+LAUNCHCTL_THROTTLED = """gui/501/io.github.veil.watch = {
+\tactive count = 0
+\tstate = spawn scheduled
+\tlast exit code = 1
+\tproperties = keepalive | runatload
+\tjetsam properties = {
+\t\tstate = ignored
+\t}
+}
+"""
+LAUNCHCTL_NOT_RUNNING = LAUNCHCTL_THROTTLED.replace("spawn scheduled", "not running")
+
+
+def agent_with_print(tmp_path, code, output):
+    watcher, _ = agent(tmp_path)
+    watcher._capture = lambda argv: (code, output) if argv[1] == "print" else (0, "")
+    return watcher
+
+
+def test_active_needs_a_running_process(tmp_path):
+    assert agent_with_print(tmp_path, 0, LAUNCHCTL_RUNNING).active() is True
+
+
+@pytest.mark.parametrize("output", [LAUNCHCTL_THROTTLED, LAUNCHCTL_NOT_RUNNING])
+def test_loaded_but_not_running_is_not_active(tmp_path, output):
+    watcher = agent_with_print(tmp_path, 0, output)
+    assert watcher.loaded() is True
+    assert watcher.active() is False
+
+
+def test_not_loaded_is_not_active(tmp_path):
+    watcher = agent_with_print(tmp_path, 113, "Could not find service")
+    assert watcher.loaded() is False
+    assert watcher.active() is False
+
+
+def test_status_warns_when_on_but_the_agent_is_down(tmp_path, monkeypatch, capsys):
+    from veil import cli, paths
+
+    watcher = agent_with_print(tmp_path, 0, LAUNCHCTL_THROTTLED)
+    monkeypatch.setattr(killswitch, "detect_watcher", lambda *a, **k: watcher)
+    killswitch.write(paths.config_dir(), killswitch.Switch(True, killswitch.utc_now(), None))
+    assert cli.main(["status"]) != 0
+    captured = capsys.readouterr()
+    assert "isn't running" in captured.err
+    assert "NOT sanitized" in captured.err
+    assert "OFF" in captured.out
+
+
+def test_on_timer_check_reports_a_loaded_but_stopped_agent(tmp_path):
+    from veil import paths
+
+    watcher = agent_with_print(tmp_path, 0, LAUNCHCTL_NOT_RUNNING)
+    config = paths.config_dir()
+    now = killswitch.utc_now()
+    killswitch.write(config, killswitch.Switch(True, now, None))
+    message = killswitch.on_timer("check", config, watcher, killswitch.WatcherClock(), now)
+    assert message is not None and message.summary == "veil isn't running"
 
 
 def test_detect_on_macos(monkeypatch):

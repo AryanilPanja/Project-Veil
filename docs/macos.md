@@ -88,6 +88,10 @@ veil calls `/usr/bin/shortcuts` by absolute path, never through `PATH`.
   chat if that matters to you.
 - Nothing stays in memory between copies: each sanitize loads the engine from the encrypted
   cache and drops it.
+- `veil status` calls veil ON only while the agent is loaded and its process is running
+  (`state = running` in `launchctl print`). If veil was switched ON but the agent is loaded
+  and not running (a crash loop, a throttled respawn), `veil status` prints OFF and warns that
+  copies are NOT sanitized.
 - A crash: launchd restarts the agent. A clean exit (veil OFF, or the ON time is up) stays
   stopped.
 

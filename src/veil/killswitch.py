@@ -189,6 +189,7 @@ class Watcher(Protocol):
 
 
 Run = Callable[[Sequence[str]], int]
+Capture = Callable[[Sequence[str]], tuple[int, str]]  # exit code, stdout
 
 
 class SystemdWatcher:
@@ -315,11 +316,13 @@ class LaunchdWatcher:
         env: dict[str, str] | None = None,
         uid: int | None = None,
         run: Run | None = None,
+        capture: Capture | None = None,
     ) -> None:
         self._agent_dir, self._python = agent_dir, python
         self._env = dict(os.environ) if env is None else env
         self._domain = f"gui/{os.getuid() if uid is None else uid}"
         self._run = run or _run
+        self._capture = capture or _capture
 
     @property
     def plist_path(self) -> Path:
@@ -352,8 +355,9 @@ class LaunchdWatcher:
         fsutil.atomic_write(self.plist_path, self.plist_bytes(), what="the watcher agent")
         self.plist_path.chmod(0o644)
         self._launchctl("bootout", f"{self._domain}/{LAUNCHD_LABEL}")  # a stale copy, if any
-        return self._launchctl("bootstrap", self._domain, str(self.plist_path)) == 0 and (
-            self.active()
+        # Loaded is enough here: launchd may not have spawned the process yet.
+        return (
+            self._launchctl("bootstrap", self._domain, str(self.plist_path)) == 0 and self.loaded()
         )
 
     def stop(self) -> None:
@@ -361,11 +365,31 @@ class LaunchdWatcher:
         self.plist_path.unlink(missing_ok=True)
         self._launchctl("bootout", f"{self._domain}/{LAUNCHD_LABEL}")
 
+    def loaded(self) -> bool:
+        """The agent is known to launchd (it may be crash-looping or waiting to respawn)."""
+        return self._print() is not None
+
     def active(self) -> bool:
-        return self._launchctl("print", f"{self._domain}/{LAUNCHD_LABEL}") == 0
+        """The agent is loaded AND its process is running. `launchctl print` also succeeds for
+        a service that crashed and is throttled, which sanitizes nothing."""
+        output = self._print()
+        return output is not None and launchd_running(output)
+
+    def _print(self) -> str | None:
+        code, output = self._capture([LAUNCHCTL, "print", f"{self._domain}/{LAUNCHD_LABEL}"])
+        return output if code == 0 else None
 
     def _launchctl(self, *args: str) -> int:
         return self._run([LAUNCHCTL, *args])
+
+
+def launchd_running(output: str) -> bool:
+    """Whether `launchctl print` output describes a running process: the service's own
+    `state = running` line (one tab deep; nested sections have their own), or a `pid` line."""
+    state = re.search(r"^\tstate = (.+?)\s*$", output, re.MULTILINE)
+    if state is not None:
+        return state.group(1) == "running"
+    return re.search(r"^\tpid = \d+\s*$", output, re.MULTILINE) is not None
 
 
 def launch_agent_dir() -> Path:
@@ -511,6 +535,21 @@ def detect_timers(which: Callable[[str], str | None] = shutil.which) -> Timers:
     if systemd_run and systemctl:
         return SystemdTimers(systemd_run, systemctl)
     return NoTimers()
+
+
+def _capture(argv: Sequence[str]) -> tuple[int, str]:
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed argv, no shell, no values
+            list(argv),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return -1, ""
+    return done.returncode, done.stdout
 
 
 def _run(argv: Sequence[str]) -> int:

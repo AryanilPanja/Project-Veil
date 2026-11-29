@@ -428,6 +428,10 @@ def _switch_command(args: argparse.Namespace) -> int:
         ui.err(f"veil: warning: {reading.problem}")
     if args.command == "status":
         ui.out(killswitch.status_line(reading, now))
+        if reading.switch.on and not reading.watching and not reading.switch.expired(now):
+            # Switched ON, but nothing is sanitizing (a crashed or throttled watcher).
+            down = killswitch.down_message()
+            ui.err(f"veil: warning: {down.summary}. {down.body}")
         return int(ExitCode.OK if reading.is_on(now) else ExitCode.OFF)
     timers = killswitch.detect_timers()
     if args.command == "kill-switch-timer":
