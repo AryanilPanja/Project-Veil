@@ -11,6 +11,7 @@ import pytest
 
 from tests.helpers.fakeclip import FakeBoard
 from tests.unit.test_clip_commands import Loader
+from tests.unit.test_imagemeta import build_png
 from veil import cli
 from veil.clip import commands, messages
 from veil.clip import io as clipio
@@ -181,6 +182,7 @@ class TestSanitize:
         [
             None,
             {"text/uri-list": b"file:///tmp/x"},
+            {"image/png": build_png()[0]},
             {"text/plain": b"x", "x-kde-passwordManagerHint": b"secret"},
         ],
     )
@@ -191,6 +193,17 @@ class TestSanitize:
         assert outcome.never_reverse == 0
         assert load.calls == 0
         assert all("never_reverse" not in line for line in messages.stderr_lines(outcome))
+
+    def test_image_strip_never_warns_or_loads(self, engine):
+        png = build_png((b"tEXt", b"Author\x00Jane Doe"))[0]
+        board = FakeBoard({"image/png": png})
+        load = Loader(error=AssertionError("must not load"))
+        outcome = commands.sanitize(board, load)
+        assert outcome.image_removed == 1
+        assert outcome.never_reverse == 0
+        assert load.calls == 0
+        assert all("never_reverse" not in line for line in messages.stderr_lines(outcome))
+        assert all("never_reverse" not in line for line in [messages.notification(outcome).body])
 
     def test_load_error_still_fails_closed(self):
         board = FakeBoard.with_text(REAL_TEXT)

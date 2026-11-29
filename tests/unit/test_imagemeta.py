@@ -169,7 +169,6 @@ class TestJpegStrip:
         assert res.removed == 0
         assert res.data == data
 
-
     def test_jfif_thumbnail_is_dropped(self):
         head = b"JFIF\x00\x01\x01\x01\x00\x48\x00\x48"
         jfif = jpeg_seg(0xE0, head + b"\x02\x02" + b"Jane Doe thumb")

@@ -365,7 +365,7 @@ class TestRealPasteboard:
         board.write_text(SYNTHETIC)
         with pasteboard._pool():
             utis = pasteboard._types(pasteboard._pasteboard())
-        assert {"public.utf8-plain-text", TRANSIENT, CONCEALED, SOURCE} <= set(utis)
+        assert {"public.utf8-plain-text", TRANSIENT, AUTO_GENERATED, CONCEALED, SOURCE} <= set(utis)
 
     def test_nul_and_unicode_survive(self):
         board = PasteboardClipboard()

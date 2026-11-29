@@ -61,7 +61,7 @@ class FakeWayland:
             return Captured(1, b"", b"Clipboard content is not available as requested type\n")
         data = offers[wanted]
         if len(data) > limit:
-            raise ClipboardError(f"the clipboard text is larger than {limit} bytes")
+            raise ClipboardError(f"the clipboard content is larger than {limit} bytes")
         return Captured(0, data, b"")
 
     def feed(self, argv, data, *, timeout):
