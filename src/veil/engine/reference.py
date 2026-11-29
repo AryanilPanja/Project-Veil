@@ -5,7 +5,7 @@ Semantics (spec v0.2 §5.3), deliberately naive:
 - a form whose entity has `contexts` counts only if a context keyword occurs (bounded) within
   the entity's window, measured in length-independent units (context.py);
 - a candidate overlapping an occurrence of a `never_translate` (forward) or `never_reverse`
-  (reverse) phrase is skipped ("Thakur" inside "Anurag Thakur" stays);
+   (reverse) phrase is skipped ("Smith" inside "Alex Smith Stadium" stays);
 - a candidate that would split a base character from its combining marks is skipped;
 - leftmost-longest: sort by (start, -length) and take non-overlapping candidates greedily;
 - each match is replaced by `variant.fake_for(matched text)` (keeps the case pattern).
