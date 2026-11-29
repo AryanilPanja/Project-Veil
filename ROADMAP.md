@@ -6,20 +6,20 @@ maintainer's internal plan; it's updated when a milestone moves. **Every task be
 `v0.2`, `later`, `good first task`, `needs design`). To claim one, comment on it before you start,
 so two people don't build the same thing. Workflow and rules: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-_Last updated: 2026-11-27._
+_Last updated: 2026-11-29._
 
 ## Where things stand
 
 | Milestone | What | Status |
 |---|---|---|
-| M0 | Persona schema, validation, encrypted storage (age + keyring), `veil persona import/check/edit/status` | ✅ done |
-| M1 | Translation engine: variants, compositional mapping, matcher, forward/reverse, `veil translate/reverse/audit` | ✅ done |
-| M2 | Clipboard: sanitize/restore, plain-text-only write-back, notifications, ask-before-send, fail-closed, clipboard-history cleanup | ✅ done (Linux, KDE Plasma 6 / Wayland) |
-| M3 | veil ON/OFF (a copy watcher sanitizes every copy), agent-proof kill switch, KDE hotkeys, sanitize-and-paste | ✅ done (Linux) |
-| **M4** | **Site test matrix → release v0.1.0** | 🟡 tools ready; the maintainer runs the matrix |
-| **macOS port** | Same features on macOS | 🟡 in review ([#13](https://github.com/AryanilPanja/Project-Veil/pull/13), being split) |
-| v0.2.0 | Local proxy for Claude Code | ⏳ not started |
-| v0.3 | Unknown-name detection (lightweight NER) | 💡 proposed |
+| M0 | Persona schema, validation, encrypted storage (age + keyring), `veil persona import/check/edit/status` | Done |
+| M1 | Translation engine: variants, compositional mapping, matcher, forward/reverse, `veil translate/reverse/audit` | Done |
+| M2 | Clipboard: sanitize/restore, plain-text-only write-back, notifications, ask-before-send, fail-closed, clipboard-history cleanup | Done (Linux, KDE Plasma 6 / Wayland) |
+| M3 | veil ON/OFF (a copy watcher sanitizes every copy), agent-proof kill switch, KDE hotkeys, sanitize-and-paste | Done (Linux) |
+| **M4** | **Site test matrix → release v0.1.0** | Tools ready; the maintainer runs the matrix |
+| **macOS port** | Same features on macOS | Steps 1–3 merged; step 4 (agent-guard) in review |
+| v0.2.0 | Local proxy for Claude Code | Not started (design note first, #21) |
+| v0.3 | Unknown-name detection (lightweight NER) | Proposed |
 
 ## Now: v0.1.0
 
@@ -29,14 +29,15 @@ names, restore, ask-before-send, veil ON/OFF, sanitize-and-paste. The offline te
 template are in `tests/manual/site-matrix/`. Issues found become fixes with regression tests,
 then release notes and the `0.1.0` tag.
 
-**macOS port** (in progress, one pull request per step, in this order):
+**macOS port** (one pull request per step, in this order):
 
-1. Engine and CLI fixes found during the port (#17).
+1. Engine and CLI fixes found during the port (#17). **Merged** (#50).
 2. macOS backends + a macOS CI job: Keychain, pasteboard, copy watcher (launchd), notifications,
-   RAM disk for plaintext, hardening, shortcuts (#18).
-3. Images (metadata stripped) and rich-only text (converted, then sanitized). **Accepted** by the
-   maintainer (#19).
-4. `veil agent-guard` (Claude Code hooks and sandbox settings), on its own, last (#20).
+   RAM disk for plaintext, hardening, shortcuts (#18). **Merged** (#51); tested on macOS 27,
+   Apple silicon.
+3. Images (metadata stripped) and rich-only text (converted, then sanitized) (#19). **Merged** (#52).
+4. `veil agent-guard` (Claude Code hooks and sandbox settings), on its own, last (#20). In review
+   (#53).
 
 Rules for these: keep the required CI check name `lint + tests (Python 3.13)`; Linux behaviour
 unchanged unless a pull request says otherwise; tests for every backend with fakes, real-system
@@ -78,18 +79,16 @@ built it (#21). Ask the maintainer before picking up P1.
 
 Self-contained unless the issue is labelled `needs design` (still claim them first):
 
-- **CI / supply chain:** pin GitHub Actions to full commit SHAs (e.g. with `pinact`) (#32); add a
-  dependency audit step (`uv export --frozen --no-hashes` → `pip-audit` or osv-scanner) (#33).
-- **Engine:** warn when a forward translation produces a `never_reverse` phrase (restore would
-  silently leave it) (#34).
 - **Engine coverage** (each needs a short design note first, since most raise false-positive
   risk): a name split by a hyphenated line break (#35), Indic case endings glued to a name (#36),
   homoglyphs (Cyrillic `а` for Latin `a`) (#37).
-- **CLI robustness:** install `sys.excepthook` before argument parsing, so even an import-time
-  error uses veil's error format (#38).
 - **Clipboard:** also remove the original from Klipper's history after a Deny or an error (#39);
   cover the PRIMARY selection (middle-click paste) (#40).
-- **Docs:** a public getting-started guide (the README links one that isn't published yet) (#41).
+
+Recently done: actions pinned to commit SHAs and a dependency audit in CI (#32, #33), the
+`never_reverse` warning (#34), exception hooks installed before anything else (#38), the public
+getting-started guide (#41), and branch coverage at 100% for the hardening, engine compose/load,
+kill switch and persona edit modules.
 
 ## How decisions are made
 

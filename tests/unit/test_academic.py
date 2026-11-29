@@ -231,10 +231,10 @@ class TestAmbiguous:
 
     def test_never_reverse_names_are_not_counted(self):
         engine = engine_from(
-            'version: "1"\nperson:\n  last_name: { real: Doe, fake: Thakur }\n'
-            "never_reverse: [Anurag Thakur]\n"
+            'version: "1"\nperson:\n  last_name: { real: Doe, fake: Smith }\n'
+            "never_reverse: [Alex Smith]\n"
         )
-        assert engine.ambiguous("Anurag Thakur spoke") == {}
+        assert engine.ambiguous("Alex Smith spoke") == {}
 
     def test_report_holds_ids_not_values(self, engine):
         counts = engine.ambiguous("Alex")
