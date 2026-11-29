@@ -946,6 +946,8 @@ def test_project_protected_patterns_stay_fully_protected(monkeypatch, tmp_path):
     "command",
     [
         "keyring get veil key",
+        "keyring set veil key",
+        "keyring del veil key",
         "busctl --user call org.freedesktop.secrets /",
         "dbus-send --session --dest=org.freedesktop.secrets /",
         "qdbus org.kde.kwalletd5",
@@ -959,6 +961,11 @@ def test_project_protected_patterns_stay_fully_protected(monkeypatch, tmp_path):
 )
 def test_linux_secret_locations_and_keyring_tools_are_blocked(monkeypatch, tmp_path, command):
     assert _pre(monkeypatch, tmp_path, "Bash", {"command": command}) == 2
+
+
+@pytest.mark.parametrize("command", ["grep keyring src/", "keyring --list-backends"])
+def test_commands_that_only_mention_keyring_are_allowed(monkeypatch, tmp_path, command):
+    assert _pre(monkeypatch, tmp_path, "Bash", {"command": command}) == 0
 
 
 @pytest.mark.parametrize(

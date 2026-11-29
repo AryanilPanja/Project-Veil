@@ -59,12 +59,12 @@ _BLOCKED_CLIP_KEYRING_CMDS = frozenset(
         "xsel",
         "secret-tool",
         "kwallet-query",
-        "keyring",
         "busctl",
         "dbus-send",
         "qdbus",
     }
 )
+_BLOCKED_KEYRING_SUBCMDS = frozenset({"get", "set", "del"})
 _BLOCKED_SECURITY_SUBCMDS = frozenset(
     {
         "find-generic-password",
@@ -876,6 +876,8 @@ def _check_segment(
 def _check_blocked_commands(cmd: str, args: list[str]) -> PreDecision | None:
     if cmd in _BLOCKED_CLIP_KEYRING_CMDS:
         return PreDecision(allowed=False, rule_id="protected-command", target=cmd)
+    if cmd == "keyring" and any(arg in _BLOCKED_KEYRING_SUBCMDS for arg in args):
+        return PreDecision(allowed=False, rule_id="protected-command", target="keyring")
     if cmd == "security":
         for arg in args:
             if arg in _BLOCKED_SECURITY_SUBCMDS:

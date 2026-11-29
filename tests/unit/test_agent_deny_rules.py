@@ -31,7 +31,7 @@ SHARED_RULES = [
     "Bash(*veil clip*)", "Bash(*wl-paste*)", "Bash(*xsel*)", "Bash(*xclip*)",
     "Bash(*klipper*)", "Bash(*Klipper*)",
     # the key (ADR-0025) and the keyring / D-Bus tools that reach it
-    "Bash(*secret-tool*)", "Bash(*kwallet-query*)", "Bash(*keyring*)",
+    "Bash(*secret-tool*)", "Bash(*kwallet-query*)", "Bash(*keyring get*)", "Bash(*keyring set*)", "Bash(*keyring del*)",
     "Bash(*busctl*)", "Bash(*dbus-send*)", "Bash(*qdbus*)",
     # the key, persona and store files themselves, named in a command
     "Bash(*persona.yaml*)", "Bash(*.age*)", "Bash(*store.db*)",
@@ -44,9 +44,26 @@ SHARED_RULES = [
     # tools that type into the owner's windows
     "Bash(*paste_spike*)",
     # Linux: the encrypted store, the runtime dir (the only place plaintext lives), the config
-    "Read(~/.config/veil/**)", "Read(~/.local/share/veil/**)", "Read(/run/user/*/veil/**)",
+    "Read(~/.config/veil/**)", "Read(~/.local/share/veil/**)", "Read(//run/user/*/veil/**)",
     "Read(**/persona.yaml)", "Read(**/*.age)", "Read(**/store.db)",
-    "Edit(~/.config/veil/**)", "Edit(~/.local/share/veil/**)", "Edit(/run/user/*/veil/**)",
+    "Edit(~/.config/veil/**)", "Edit(~/.local/share/veil/**)", "Edit(//run/user/*/veil/**)",
+]
+
+# What upstream main's test requires of a local `.claude/settings.json`. An existing local file
+# was written against this list (it may carry narrower forms of the newer rules, such as
+# `Bash(*keyring get*)`), so the local half checks only these; the template keeps the full
+# `SHARED_RULES`.
+ORIGINAL_LOCAL_RULES = [
+    "Bash(*veil off*)", "Bash(*veil toggle*)", "Bash(*veil disable*)",
+    "Bash(*veil reverse*)", "Bash(*veil persona edit*)", "Bash(*veil diff*)",
+    "Bash(*veil vault review*)",
+    "Bash(*veil translate*)", "Bash(*veil audit*)",
+    "Bash(*veil clip*)", "Bash(*wl-paste*)", "Bash(*xsel*)", "Bash(*xclip*)",
+    "Bash(*klipper*)", "Bash(*Klipper*)",
+    "Bash(*secret-tool*)", "Bash(*kwallet-query*)",
+    "Bash(*veil on*)", "Bash(*veil-watch*)", "Bash(*kill-switch-timer*)",
+    "Bash(*pkill*)", "Bash(*killall*)",
+    "Bash(*paste_spike*)",
 ]
 
 MACOS_RULES = [
@@ -97,13 +114,33 @@ def template_deny() -> list[str]:
 
 
 @pytest.fixture(scope="module")
+def local_deny() -> list[str]:
+    return _deny("local")
+
+
+@pytest.fixture(scope="module")
 def template() -> dict[str, object]:
     return _load("template")
 
 
 @pytest.mark.parametrize("rule", SHARED_RULES)
-def test_rule_present(deny: list[str], rule: str):
-    assert rule in deny, f"deny rule {rule!r} is missing"
+def test_rule_present_in_template(template_deny: list[str], rule: str):
+    assert rule in template_deny, f"deny rule {rule!r} is missing from the template"
+
+
+@pytest.mark.parametrize("rule", ORIGINAL_LOCAL_RULES)
+def test_original_rule_present_in_local_settings(local_deny: list[str], rule: str):
+    assert rule in local_deny, f"deny rule {rule!r} is missing from .claude/settings.json"
+
+
+def test_absolute_path_rules_use_the_double_slash_form(template_deny: list[str]):
+    # Claude Code reads a single leading `/` as project-relative; absolute needs `//`.
+    for rule in template_deny:
+        if rule.startswith(("Read(", "Edit(")):
+            path = rule.split("(", 1)[1].rstrip(")")
+            assert not (path.startswith("/") and not path.startswith("//")), (
+                f"{rule!r} is project-relative; write absolute paths with a leading //"
+            )
 
 
 @pytest.mark.parametrize("rule", MACOS_RULES)

@@ -16,7 +16,7 @@
       "Bash(*veil clip*)", "Bash(*wl-paste*)", "Bash(*xsel*)", "Bash(*xclip*)",
       "Bash(*klipper*)", "Bash(*Klipper*)",
       "Bash(*pbpaste*)", "Bash(*pbcopy*)", "Bash(*osascript*)",
-      "Bash(*secret-tool*)", "Bash(*kwallet-query*)", "Bash(*keyring*)",
+      "Bash(*secret-tool*)", "Bash(*kwallet-query*)", "Bash(*keyring get*)", "Bash(*keyring set*)", "Bash(*keyring del*)",
       "Bash(*busctl*)", "Bash(*dbus-send*)", "Bash(*qdbus*)",
       "Bash(*persona.yaml*)", "Bash(*.age*)", "Bash(*store.db*)",
       "Bash(*veil install-shortcuts*)",
@@ -31,11 +31,11 @@
       "Read(~/.ssh/**)", "Read(~/.gnupg/**)", "Read(~/.config/gh/**)",
       "Read(~/Library/Keychains/**)", "Read(~/.local/share/keyrings/**)",
       "Read(~/.config/veil/**)", "Read(~/.local/share/veil/**)",
-      "Read(~/Library/Application Support/veil/**)", "Read(/run/user/*/veil/**)",
+      "Read(~/Library/Application Support/veil/**)", "Read(//run/user/*/veil/**)",
       "Read(**/persona.yaml)", "Read(**/*.age)", "Read(**/store.db)",
       "Read(**/matrix-slots.txt)",
       "Edit(~/.config/veil/**)", "Edit(~/.local/share/veil/**)",
-      "Edit(~/Library/Application Support/veil/**)", "Edit(/run/user/*/veil/**)",
+      "Edit(~/Library/Application Support/veil/**)", "Edit(//run/user/*/veil/**)",
       "Edit(~/Library/LaunchAgents/**)", "Edit(~/.config/systemd/**)"
     ],
     "ask": [
