@@ -5,6 +5,7 @@ are all in-memory or per-test. Synthetic persona only; assertions on output carr
 counts, never persona values. No real `veil on/off/edit` command is run.
 """
 
+import sys
 import threading
 from datetime import timedelta
 
@@ -72,12 +73,14 @@ def test_unit_dir_uses_the_sandbox_config():
     assert killswitch.unit_dir() == paths.config_dir().parent / "systemd" / "user"
 
 
-def test_detect_watcher_with_and_without_systemctl():
+def test_detect_watcher_with_and_without_systemctl(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")  # macOS always picks launchd
     assert isinstance(REAL_DETECT_WATCHER(lambda name: "/bin/" + name), SystemdWatcher)
     assert isinstance(REAL_DETECT_WATCHER(lambda name: None), killswitch.NoWatcher)
 
 
-def test_detect_timers_with_and_without_systemd_run():
+def test_detect_timers_with_and_without_systemd_run(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")  # macOS always picks launchd
     both = REAL_DETECT_TIMERS(lambda name: "/bin/" + name)
     assert isinstance(both, SystemdTimers)
     assert isinstance(REAL_DETECT_TIMERS(lambda name: None), killswitch.NoTimers)

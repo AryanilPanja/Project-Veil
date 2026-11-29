@@ -135,6 +135,7 @@ def test_disable_core_dumps_oserror_is_tolerated(hardening, monkeypatch):
 
 
 def test_non_dumpable_succeeds_when_readback_is_zero(hardening, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")  # the prctl path; macOS uses PT_DENY_ATTACH
     libc = FakeLibc((0, 0))  # SET, then GET from is_dumpable()
     monkeypatch.setattr(hardening, "_libc", lambda: libc)
     assert hardening._set_non_dumpable() is True
@@ -145,12 +146,14 @@ def test_non_dumpable_succeeds_when_readback_is_zero(hardening, monkeypatch):
 
 
 def test_non_dumpable_fails_when_still_dumpable(hardening, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")  # the prctl path; macOS uses PT_DENY_ATTACH
     libc = FakeLibc((0, 1))
     monkeypatch.setattr(hardening, "_libc", lambda: libc)
     assert hardening._set_non_dumpable() is False
 
 
 def test_is_dumpable_reads_prctl(hardening, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")  # the prctl path; macOS uses PT_DENY_ATTACH
     dumpable = FakeLibc((1,))
     monkeypatch.setattr(hardening, "_libc", lambda: dumpable)
     assert hardening.is_dumpable() is True
