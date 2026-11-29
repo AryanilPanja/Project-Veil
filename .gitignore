@@ -41,4 +41,8 @@ ORCHESTRATOR.md
 .board/
 notes.txt
 
+.coverage
+
+
 .testmondata*
+
