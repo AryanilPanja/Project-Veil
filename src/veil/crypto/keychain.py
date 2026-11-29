@@ -6,8 +6,11 @@ calls used here take plain C strings, so no CoreFoundation dictionaries are need
 
 The item's access list is the interpreter that created it. A different Python (after an
 upgrade, or another venv) gets the system "veil wants to use your confidential information"
-prompt, which is the macOS equivalent of an unlock prompt. Errors carry the OSStatus only,
-never the secret.
+prompt, which is the macOS equivalent of an unlock prompt. The converse is the limit: any
+script run by that same interpreter reads the key without a prompt, so this is no stronger
+than the Secret Service backend on Linux (any process of the same user can ask for the item).
+veil does not narrow the access list (no `SecKeychainItemSetAccess`). Errors carry the
+OSStatus only, never the secret.
 """
 
 import ctypes

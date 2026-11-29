@@ -42,6 +42,9 @@ SOURCE_NAME = "veil"
 _UTI_NAMES = {
     "public.utf8-plain-text": "text/plain;charset=utf-8",
     "public.plain-text": "text/plain",
+    # Offered by some apps instead of utf8. `stringForType:` decodes it, so it is read, sanitized
+    # and written back like any other text (it used to be NON_TEXT and pass unsanitized).
+    "public.utf16-plain-text": "text/plain",
     "NSStringPboardType": "string",
     "public.rtf": "application/rtf",
     "com.apple.flat-rtfd": "application/rtf",

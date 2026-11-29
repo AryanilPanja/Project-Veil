@@ -30,6 +30,11 @@ class TestMapTypes:
         assert classify(mapped.names) == (Kind.TEXT, "text/plain;charset=utf-8")
         assert mapped.originals["text/plain;charset=utf-8"] == "public.utf8-plain-text"
 
+    def test_utf16_text_alone_is_text_and_read_through_its_own_uti(self):
+        mapped = map_types(["public.utf16-plain-text"])
+        assert classify(mapped.names) == (Kind.TEXT, "text/plain")
+        assert mapped.originals["text/plain"] == "public.utf16-plain-text"
+
     def test_rich_utis(self):
         for uti in ("public.rtf", "com.apple.flat-rtfd", "public.rtfd", "public.html"):
             assert kind_of([uti]) is Kind.RICH_ONLY
