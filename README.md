@@ -57,18 +57,33 @@ same code with small platform backends ([`docs/macos.md`](docs/macos.md)).
 **Requirements on macOS:** uv. The Keychain, the pasteboard, notifications and the RAM disk for
 `persona edit` come with macOS; nothing else to install.
 
-| Platform | Persona, encryption, CLI (`veil translate`) | Clipboard hotkeys (v0.1) | Claude Code proxy (v0.2) |
+| Platform | Core: persona, encryption, CLI | Clipboard hotkeys (v0.1) | Claude Code proxy (v0.2) |
 |---|---|---|---|
-| **Linux, KDE Plasma 6, Wayland** | ✅ target, tested | ✅ target (shortcuts installed by `veil install-shortcuts`) | ✅ target |
-| Linux, GNOME, Wayland | 🟡 should work (GNOME Keyring is a Secret Service); untested | ❓ untested: GNOME may not let background tools read the clipboard; shortcuts must be added by hand | 🟡 should work; untested |
-| Linux, other Wayland desktops (Sway, Hyprland…) | 🟡 should work with a Secret Service keyring or passphrase mode | 🟡 likely (they support `wl-clipboard`); shortcuts by hand | 🟡 should work |
-| Linux, X11 session | 🟡 core should work | ❌ not supported (needs `xclip`/`xsel` support) | 🟡 should work |
-| Linux without systemd / no `/run/user` tmpfs | ❌ `persona edit` refuses (no safe place for plaintext) | ❌ | ❌ |
-| macOS (tested on 27, Apple silicon) | ✅ tested (key in the login Keychain, plaintext on a RAM disk) | ✅ sanitize, restore, sanitize-then-paste (`Cmd+V`), `veil ON`, exported `.shortcut` workflows (`veil install-shortcuts --open`), menu-bar toggle (`veil menubar`) | 🟡 should work (no platform-specific parts); untested |
-| Windows | ❌ not supported yet (uses Unix-only file locking and permissions) | ❌ | ❌ |
-| WSL | ❌ untested; no desktop keyring by default | ❌ | ❌ |
+| **Linux, KDE Plasma 6, Wayland** | **Supported** | **Supported** | Planned |
+| Linux, GNOME, Wayland | Untested [1] | Unknown [2] | Planned |
+| Linux, Sway, Hyprland, other Wayland | Untested [1] | Untested [3] | Planned |
+| Linux, X11 session | Untested | Not supported [4] | Planned |
+| Linux without systemd | Not supported [5] | Not supported | Not supported |
+| **macOS** | **Supported** [6] | **Supported** [6] | Planned |
+| Windows | Not supported [7] | Not supported | Not supported |
+| WSL | Untested [8] | Not supported | Not supported |
 
-✅ supported and tested · 🟡 expected to work, untested · ❓ unknown · ❌ not supported
+**Supported** means built for and tested on that setup. **Untested** means nothing should stop
+it, but nobody has tried yet: reports are welcome.
+
+1. Needs a Secret Service keyring (GNOME Keyring, KeePassXC) or passphrase mode.
+2. GNOME may not let background tools read the clipboard. Shortcuts have to be added by hand.
+3. These desktops support `wl-clipboard`, so it will likely work. Shortcuts have to be added by
+   hand (`veil install-shortcuts` sets them up on KDE only).
+4. Would need `xclip`/`xsel` support.
+5. Veil keeps temporary plaintext only in the in-memory `/run/user/<uid>` directory; without
+   it, `veil persona edit` refuses to run.
+6. Tested on macOS 27, Apple silicon. The key is in the login Keychain and `veil persona edit`
+   keeps plaintext on a RAM disk. Sanitize, restore, sanitize-then-paste (`Cmd+V`), `veil ON`
+   and a menu-bar toggle (`veil menubar`) work; the hotkeys are Shortcuts.app workflows
+   (`veil install-shortcuts --open`). See [`docs/macos.md`](docs/macos.md).
+7. Veil relies on Unix-only file locking and permissions.
+8. There is no desktop keyring by default; passphrase mode may work.
 
 The platform-specific parts (file safety, keyring, clipboard, hotkeys) are small modules behind
 shared interfaces; the macOS backends sit next to the Linux ones and are picked at run time.
