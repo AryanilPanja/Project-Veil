@@ -354,3 +354,48 @@ def test_manifest_is_protected_from_the_agent():
     from veil.agentguard.config import DEFAULT_PROTECTED_PATTERNS
 
     assert f".claude/{install_mod.MANIFEST_NAME}" in DEFAULT_PROTECTED_PATTERNS
+
+
+def test_install_refuses_an_editable_veil_with_a_value_free_message(monkeypatch, tmp_path, capsys):
+    from veil.agentguard import doctor
+
+    monkeypatch.setattr(doctor, "_is_editable_install", lambda: True)
+    code = cli.main(["agent-guard", "install", "--project", str(tmp_path)])
+    captured = capsys.readouterr()
+    assert code == ExitCode.USAGE
+    assert "editable install" in captured.err
+    assert "--allow-editable" in captured.err
+    assert str(tmp_path) not in captured.err + captured.out
+    assert str(Path.home()) not in captured.err + captured.out
+    assert not (tmp_path / ".claude" / "settings.json").exists()
+
+
+def test_install_refuses_a_veil_imported_from_inside_the_project(monkeypatch, tmp_path, capsys):
+    import veil
+
+    project = Path(veil.__file__).resolve().parents[2]
+    monkeypatch.chdir(tmp_path)
+    code = cli.main(["agent-guard", "install", "--project", str(project)])
+    err = capsys.readouterr().err
+    assert code == ExitCode.USAGE
+    assert "inside this project directory" in err
+    assert str(project) not in err
+
+
+def test_install_allow_editable_installs_with_a_loud_warning(monkeypatch, tmp_path, capsys):
+    from veil.agentguard import doctor
+
+    monkeypatch.setattr(doctor, "_is_editable_install", lambda: True)
+    code = cli.main(["agent-guard", "install", "--project", str(tmp_path), "--allow-editable"])
+    captured = capsys.readouterr()
+    assert code == ExitCode.OK
+    assert "WARNING" in captured.err
+    assert "editable install" in captured.err
+    assert (tmp_path / ".claude" / "settings.json").exists()
+
+
+def test_install_print_does_not_refuse_an_editable_veil(monkeypatch, tmp_path):
+    from veil.agentguard import doctor
+
+    monkeypatch.setattr(doctor, "_is_editable_install", lambda: True)
+    assert cli.main(["agent-guard", "install", "--project", str(tmp_path), "--print"]) == 0

@@ -84,6 +84,15 @@ def _no_real_desktop(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _veil_is_not_editable_for_agent_guard(monkeypatch):
+    """The suite runs from an editable install, which `agent-guard install` refuses. Tests of the
+    refusal set it back; the in-project check stays real."""
+    from veil.agentguard import doctor
+
+    monkeypatch.setattr(doctor, "_is_editable_install", lambda: False)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_editor(monkeypatch):
     """The owner's $VISUAL/$EDITOR must never launch during tests (it would wait for a human)."""
     monkeypatch.delenv("VISUAL", raising=False)

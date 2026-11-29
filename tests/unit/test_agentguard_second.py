@@ -565,17 +565,69 @@ def test_doctor_warns_when_test_command_is_set_and_when_veil_is_editable_or_insi
     assert check.level == "warn"
     assert "outside the sandbox" in check.message
 
-    import veil
 
-    inside = doctor.import_checks(Path(veil.__file__).resolve().parents[2])
-    assert inside[0].level == "warn"
-    assert "inside this project directory" in inside[0].message
-    assert "uv tool install" in inside[0].message
-    assert doctor.import_checks(tmp_path)[0].level in {"ok", "warn"}  # warn only if editable
+def _hooked_project(python: str) -> dict:
+    project = merge_settings({}, load_template())
+    for entries in project["hooks"].values():
+        for entry in entries:
+            for h in entry["hooks"]:
+                h["command"] = h["command"].replace(sys.executable, python)
+    return project
 
 
-def test_doctor_import_check_flags_an_editable_install(monkeypatch, tmp_path):
-    monkeypatch.setattr(doctor, "_is_editable_install", lambda: True)
-    (check,) = doctor.import_checks(tmp_path)
+def test_doctor_checks_the_interpreter_recorded_in_the_hooks(tmp_path):
+    fake_python = tmp_path / "python"
+    fake_python.write_text("")
+    project = _hooked_project(str(fake_python))
+    assert doctor.recorded_interpreter(project) == str(fake_python)
+    seen: list[str] = []
+
+    def probe(python: str):
+        seen.append(python)
+        return "/opt/tool/lib/veil/__init__.py", False
+
+    (ok,) = doctor.import_checks(tmp_path / "proj", project, probe)
+    assert ok.level == "ok"
+    assert seen == [str(fake_python)]  # the recorded one, never sys.executable
+
+    (inside,) = doctor.import_checks(
+        tmp_path / "proj", project, lambda _p: (str(tmp_path / "proj/src/veil/__init__.py"), False)
+    )
+    assert inside.level == "warn"
+    assert "inside this project directory" in inside.message
+    assert "uv tool install" in inside.message
+
+    (editable,) = doctor.import_checks(
+        tmp_path / "proj", project, lambda _p: ("/opt/tool/lib/veil/__init__.py", True)
+    )
+    assert editable.level == "warn"
+    assert "editable install" in editable.message
+
+    (broken,) = doctor.import_checks(tmp_path / "proj", project, lambda _p: None)
+    assert broken.level == "warn"
+
+
+def test_doctor_warns_when_the_recorded_interpreter_is_missing(tmp_path):
+    project = _hooked_project(str(tmp_path / "gone" / "python"))
+
+    def probe(_python: str):
+        raise AssertionError("a missing interpreter must not be run")
+
+    (check,) = doctor.import_checks(tmp_path, project, probe)
     assert check.level == "warn"
-    assert "editable install" in check.message
+    assert "missing" in check.message
+    assert str(tmp_path) not in check.message
+
+
+def test_doctor_import_check_is_silent_without_installed_hooks(tmp_path):
+    assert doctor.import_checks(tmp_path, {}, lambda _p: ("x", True)) == []
+
+
+def test_run_probe_reports_none_for_a_missing_interpreter(tmp_path):
+    assert doctor.run_probe(str(tmp_path / "no-such-python")) is None
+
+
+def test_run_probe_reads_the_real_interpreter():
+    found = doctor.run_probe(sys.executable)
+    assert found is not None
+    assert found[0].endswith("__init__.py")

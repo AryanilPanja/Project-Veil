@@ -8,6 +8,8 @@ import json
 import os
 import shlex
 import shutil
+import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -216,27 +218,100 @@ def _is_editable_install() -> bool:
     return isinstance(dir_info, dict) and dir_info.get("editable") is True
 
 
-def import_checks(project_dir: Path) -> list[Check]:
-    """The hooks run outside the sandbox, so the veil they import must not be code the agent can
-    edit: not an editable install, not a checkout inside the project."""
+# Run by the recorded interpreter in isolated mode: where it imports veil from, and whether that
+# install is editable. Prints two lines: the package file, then True or False.
+_PROBE_CODE = (
+    "import json, veil\n"
+    "from importlib import metadata\n"
+    "e = False\n"
+    "try:\n"
+    "    raw = metadata.distribution('project-veil').read_text('direct_url.json')\n"
+    "    d = (json.loads(raw) if raw else {}).get('dir_info')\n"
+    "    e = isinstance(d, dict) and d.get('editable') is True\n"
+    "except Exception:\n"
+    "    pass\n"
+    "print(veil.__file__)\n"
+    "print(e)\n"
+)
+_PROBE_TIMEOUT = 10
+
+
+def veil_import_problems(package_file: str, editable: bool, project_dir: Path) -> list[str]:
+    """Why a veil imported from `package_file` is unsafe to run in the hooks: they run outside
+    the sandbox, so it must not be code the agent can edit (a checkout inside the project, an
+    editable install)."""
+    problems: list[str] = []
+    try:
+        if Path(package_file).resolve().is_relative_to(project_dir.resolve()):
+            problems.append("is imported from inside this project directory")
+    except (OSError, ValueError):
+        pass
+    if editable:
+        problems.append("is an editable install")
+    return problems
+
+
+def current_veil_problems(project_dir: Path) -> list[str]:
+    """`veil_import_problems` for the veil running now (what `install` would record)."""
     import veil
 
+    return veil_import_problems(veil.__file__ or "", _is_editable_install(), project_dir)
+
+
+def recorded_interpreter(project: dict[str, Any]) -> str | None:
+    """The Python path the installed hooks run, or None if no veil hook is recorded."""
+    hooks = _table(project, "hooks")
+    for event in _HOOK_EVENTS:
+        for command in _veil_hook_commands(hooks.get(event)):
+            try:
+                tokens = shlex.split(command)
+            except ValueError:
+                continue
+            if tokens and "/" in tokens[0] and _HOOK_MARK in command:
+                return tokens[0]
+    return None
+
+
+def run_probe(python: str) -> tuple[str, bool] | None:
+    """Ask `python` where it imports veil from. None if it cannot be run or answers oddly."""
     try:
-        package = Path(veil.__file__ or "").resolve()
-        inside = package.is_relative_to(project_dir.resolve())
-    except (OSError, ValueError):
+        done = subprocess.run(  # noqa: S603 - the path comes from the project's own settings
+            [python, "-I", "-c", _PROBE_CODE],
+            capture_output=True,
+            text=True,
+            timeout=_PROBE_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = done.stdout.splitlines()
+    if done.returncode != 0 or len(lines) != 2 or lines[1] not in {"True", "False"}:
+        return None
+    return lines[0], lines[1] == "True"
+
+
+def import_checks(
+    project_dir: Path,
+    project: dict[str, Any],
+    probe: Callable[[str], tuple[str, bool] | None] = run_probe,
+) -> list[Check]:
+    """Check the interpreter recorded in the installed hooks, not the one running doctor."""
+    python = recorded_interpreter(project)
+    if python is None:
         return []
-    problems: list[str] = []
-    if inside:
-        problems.append("is imported from inside this project directory")
-    if _is_editable_install():
-        problems.append("is an editable install")
+    if not Path(python).is_file():
+        return [Check("warn", "the interpreter recorded in the hooks is missing: run install")]
+    found = probe(python)
+    if found is None:
+        return [Check("warn", "the interpreter recorded in the hooks cannot import veil")]
+    problems = veil_import_problems(found[0], found[1], project_dir)
     if problems:
         return [
             Check(
                 "warn",
-                f"veil {' and '.join(problems)}: the hooks run unsandboxed, so install the "
-                "guard from a separate non-editable environment (`uv tool install`)",
+                f"veil as the hooks import it {' and '.join(problems)}: the hooks run "
+                "unsandboxed, so install the guard from a separate non-editable environment "
+                "(`uv tool install`)",
             )
         ]
     return [Check("ok", "the hooks import veil from outside the project, not an editable install")]
@@ -281,7 +356,7 @@ def run_doctor(project_dir: Path) -> int:
     checks = (
         guard_checks(project) + notice_checks(project_dir, project) + privacy_checks(env, cleanup)
     )
-    checks += import_checks(project_dir)
+    checks += import_checks(project_dir, project)
     checks += stop_test_command_checks(project_dir)
     checks += second_review_checks(project_dir)
     for check in checks:

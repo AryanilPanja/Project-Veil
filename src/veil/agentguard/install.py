@@ -379,12 +379,36 @@ def _remove_notice_blocks(project_dir: Path) -> None:
                 doc_path.chmod(mode)
 
 
+def _check_veil_import(project_dir: Path, allow_editable: bool) -> None:
+    """The hooks run outside the sandbox with this interpreter. Refuse to record one whose veil is
+    code the agent can edit, unless the owner says so."""
+    from veil.agentguard.doctor import current_veil_problems
+
+    problems = current_veil_problems(project_dir)
+    if not problems:
+        return
+    what = " and ".join(problems)
+    if not allow_editable:
+        raise VeilError(
+            f"veil {what}: the hooks run outside the sandbox, so code the agent can edit "
+            "would run with your full access. Install from a separate non-editable "
+            "environment (`uv tool install project-veil`), or pass --allow-editable to "
+            "install anyway",
+            exit_code=ExitCode.USAGE,
+        )
+    ui.err(
+        f"WARNING: veil {what}. The hooks run outside the sandbox, so the agent can change "
+        "what they execute. Installed anyway because of --allow-editable."
+    )
+
+
 def install_settings(
     project_dir: Path,
     *,
     warn: bool = False,
     print_only: bool = False,
     notice: bool = False,
+    allow_editable: bool = False,
 ) -> int:
     """Merge guard settings and hooks into `project_dir`'s `.claude/settings.json`.
 
@@ -392,6 +416,8 @@ def install_settings(
     exactly that. The `CLAUDE.md` / `AGENTS.md` notice is written only with `notice=True`:
     those files are usually tracked, and the SessionStart hook gives the agent the same text.
     """
+    if not print_only:
+        _check_veil_import(project_dir, allow_editable)
     settings_path = project_dir / ".claude" / "settings.json"
     manifest_path = settings_path.parent / MANIFEST_NAME
     existing = _read_existing_settings(settings_path)

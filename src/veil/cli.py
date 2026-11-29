@@ -279,6 +279,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="also write the veil notice block into CLAUDE.md and AGENTS.md (default: off)",
     )
+    ag_install.add_argument(
+        "--allow-editable",
+        action="store_true",
+        help="install even if veil is an editable install or imported from inside the project "
+        "(unsafe: the agent can edit code the hooks run outside the sandbox)",
+    )
 
     ag_uninstall = ag_commands.add_parser(
         "uninstall", help="remove what install added: hooks, recorded settings, notice blocks"
@@ -393,7 +399,13 @@ def _agent_guard_command(args: argparse.Namespace, parser: argparse.ArgumentPars
         from veil.agentguard.install import install_settings
 
         project = args.project if args.project is not None else Path.cwd()
-        return install_settings(project, warn=args.warn, print_only=args.print, notice=args.notice)
+        return install_settings(
+            project,
+            warn=args.warn,
+            print_only=args.print,
+            notice=args.notice,
+            allow_editable=args.allow_editable,
+        )
     if args.agent_guard_command == "uninstall":
         from veil.agentguard.install import uninstall_settings
 
