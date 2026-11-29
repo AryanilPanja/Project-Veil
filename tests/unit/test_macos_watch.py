@@ -9,6 +9,7 @@ import pytest
 from veil import killswitch
 from veil.clip import ask, macnotify, macwatch, watch
 from veil.clip import notify as notifymod
+from veil.clip.commands import Skip
 from veil.clip.notify import Message
 from veil.clip.proc import Captured
 
@@ -107,7 +108,7 @@ def test_image_write_bumps_change_count_and_is_ignored():
         outcomes.append(commands.sanitize(board, lambda: pytest.fail("must not load"), auto=True))
         counter[0] = 12  # pasteboard.write_image bumps changeCount
 
-    polls = iter([10, 11, 12, 12])  # initial 10; poll 11 (copy) -> re-read 12; poll 12; poll 12
+    polls = iter([10, 11, 12, 12])  # initial 10; poll 11 (copy); poll 12 (veil's write); poll 12
     ticks = 0
 
     def next_count():
@@ -126,8 +127,10 @@ def test_image_write_bumps_change_count_and_is_ignored():
             sleep=lambda _s: None,
             monotonic=lambda: 0.0,
         )
-    assert len(outcomes) == 1
+    # the poll that sees veil's own image write runs once more and skips it as its own
+    assert len(outcomes) == 2
     assert outcomes[0].image_removed == 1
+    assert outcomes[1].skipped is Skip.OWN
     assert len(board.image_writes) == 1
 
 
