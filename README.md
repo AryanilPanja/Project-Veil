@@ -91,7 +91,10 @@ shared interfaces; the macOS backends sit next to the Linux ones and are picked 
 ## Limits
 Veil **reduces** what you reveal; it does **not** make you anonymous. Your AI account already
 identifies you to the provider, unique content (your actual code or research) can identify you,
-and images, PDFs and rich text are passed through unchanged for now.
+and PDFs are passed through unchanged for now. PNG and JPEG images lose their
+metadata (EXIF, GPS, XMP, PNG text chunks); on macOS TIFF, HEIC, GIF, WebP and BMP are converted
+to PNG first. On Linux a copy that offers only GIF, WebP or BMP is passed through unchanged.
+veil does not read text inside images.
 
 **Clipboard history (KDE Klipper):** after you sanitize, veil removes your *original* text from
 Klipper's history. Klipper has no "remove one entry" call, so veil rebuilds the history without it:

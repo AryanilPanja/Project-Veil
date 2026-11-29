@@ -62,7 +62,7 @@ def capture(argv: Sequence[str], *, timeout: float, limit: int) -> Captured:
                         continue
                     key.data.extend(chunk)
                     if len(out) > limit:
-                        raise ClipboardError(f"the clipboard text is larger than {limit} bytes")
+                        raise ClipboardError(f"the clipboard content is larger than {limit} bytes")
                     del err[STDERR_LIMIT:]
         remaining = max(deadline - time.monotonic(), 0)
         try:

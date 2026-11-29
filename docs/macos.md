@@ -57,6 +57,34 @@ veil menubar                         # optional: menu-bar status item (veil ON /
   it does; there is no timeout in that call. A hung source app therefore stalls sanitizing
   until it recovers or the clipboard changes owner.
 
+## Rich text and images
+
+- Most apps copy plain text next to HTML or RTF. veil sanitizes the plain text and writes only
+  that back, so the rich copy, with its links and hidden text, is gone.
+- When an app copies only HTML or RTF, veil converts it to plain text (visible text only; RTF
+  document info such as the author is dropped), sanitizes it and writes plain text. A converter
+  error clears the clipboard.
+- Images: veil removes metadata and writes the image back. This holds on macOS; on Linux a
+  GIF, WebP or BMP offered alone is passed through unchanged.
+  - PNG: text chunks (`tEXt`, `zTXt`, `iTXt`), `eXIf`, `tIME` and unknown chunks are dropped;
+    pixels, palette, transparency, colour profile and HDR colour chunks stay.
+  - JPEG: EXIF (GPS, camera, dates), XMP, comments and other APP segments are dropped; JFIF,
+    the ICC profile and Adobe colour data stay. A rotation flag is kept in a minimal EXIF block
+    so the picture is not turned.
+  - Bytes after the end of the image (a Motion Photo video, a second picture) are dropped.
+  - The ICC profile is kept whole. Its description text can name the capture device or software;
+    veil does not rewrite profiles.
+  - A JFIF thumbnail is dropped and the Adobe segment is cut to its 12 fixed bytes. A PNG with
+    an unknown critical chunk is refused.
+  - TIFF, HEIC, GIF, WebP and BMP are converted to PNG with ImageIO first, with EXIF
+    orientation baked into the pixels before metadata stripping. Images over 100 megapixels or
+    32768 pixels on a side are refused before decoding.
+  - When the pasteboard offers other formats next to the image (a JPEG with EXIF, HTML with an
+    `<img>`), veil writes back only the cleaned image, even if the image itself had no metadata.
+    An image offered alone with no metadata is left as it was. A malformed image clears the
+    clipboard.
+- Text inside an image is not read: a screenshot of your name still shows your name.
+
 ## Why Python, and why in-tree backends
 
 - The time goes into starting Python and loading the persona. Measured on an Apple silicon Mac:

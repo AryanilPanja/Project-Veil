@@ -9,6 +9,7 @@ import pytest
 from veil import killswitch
 from veil.clip import ask, macnotify, macwatch, watch
 from veil.clip import notify as notifymod
+from veil.clip.commands import Skip
 from veil.clip.notify import Message
 from veil.clip.proc import Captured
 
@@ -91,6 +92,46 @@ def test_copy_made_while_on_copy_runs_is_not_absorbed():
         )
     # copy 6 ran, then the poll that read 9 ran again: the second copy is sanitized
     assert seen == [6, 9]
+
+
+def test_image_write_bumps_change_count_and_is_ignored():
+    from tests.helpers.fakeclip import FakeBoard
+    from tests.unit.test_imagemeta import build_png
+    from veil.clip import commands
+
+    png, _ = build_png((b"tEXt", b"Author\x00Jane Doe"))
+    board = FakeBoard({"image/png": png})
+    counter = [10]
+    outcomes = []
+
+    def on_copy():
+        outcomes.append(commands.sanitize(board, lambda: pytest.fail("must not load"), auto=True))
+        counter[0] = 12  # pasteboard.write_image bumps changeCount
+
+    polls = iter([10, 11, 12, 12])  # initial 10; poll 11 (copy); poll 12 (veil's write); poll 12
+    ticks = 0
+
+    def next_count():
+        nonlocal ticks
+        ticks += 1
+        if ticks == 3:
+            return counter[0]
+        return next(polls)
+
+    with contextlib.suppress(StopIteration):
+        macwatch.run(
+            next_count,
+            on_copy,
+            lambda: True,
+            idle=lambda: 0.0,
+            sleep=lambda _s: None,
+            monotonic=lambda: 0.0,
+        )
+    # the poll that sees veil's own image write runs once more and skips it as its own
+    assert len(outcomes) == 2
+    assert outcomes[0].image_removed == 1
+    assert outcomes[1].skipped is Skip.OWN
+    assert len(board.image_writes) == 1
 
 
 def test_polls_fast_while_active_and_slow_when_idle():
