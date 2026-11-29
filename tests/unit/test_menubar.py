@@ -145,6 +145,27 @@ def test_perform_action_watcher_failure_notifies_without_raising(
     assert notifications[-1].summary == "veil"
 
 
+def test_veil_error_goes_through_report_error(monkeypatch, copy_watcher, switch_timers, notifications):
+    reported: list[VeilError] = []
+    monkeypatch.setattr(menubar.ui, "report_error", reported.append)
+    copy_watcher.can_start = False
+    perform_action(
+        MenuAction.ON,
+        config=paths.config_dir(),
+        now=NOW,
+        watcher=copy_watcher,
+        timers=switch_timers,
+    )
+    assert len(reported) == 1
+    assert notifications[-1].body == reported[0].safe_message
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="libobjc is macOS only")
+def test_autorelease_pool_push_and_pop_balance():
+    with menubar._autorelease_pool():
+        menubar._ns_string("pool test")
+
+
 def test_non_darwin_menubar_runtime_refuses(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     menubar._runtime.cache_clear()

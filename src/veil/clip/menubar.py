@@ -7,13 +7,14 @@ no pyobjc, no helper app bundle, no plaintext secrets in this process. Displays 
 exported Shortcuts.app workflows.
 """
 
+import contextlib
 import ctypes
 import functools
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -185,8 +186,8 @@ def perform_action(
         if action is MenuAction.QUIT:
             return True
     except VeilError as err:
-        ui.err(f"veil: {err}")
-        notify.detect().notify(Message("veil", str(err)))
+        ui.report_error(err)
+        notify.detect().notify(Message("veil", err.safe_message))
         return False
     except Exception as exc:  # noqa: BLE001 - never surface raw values
         ui.err(f"veil: menubar action failed ({type(exc).__name__})")
@@ -272,6 +273,22 @@ def _ns_string(text: str) -> int:
     return _msg(made, "autorelease")
 
 
+@contextlib.contextmanager
+def _autorelease_pool() -> Iterator[None]:
+    """An NSAutoreleasePool around one refresh: `_ns_string` autoreleases its strings, and
+    nothing else drains them between run-loop callbacks."""
+    objc, _ = _runtime()
+    objc.objc_autoreleasePoolPush.restype = _ptr
+    objc.objc_autoreleasePoolPush.argtypes = ()
+    objc.objc_autoreleasePoolPop.restype = None
+    objc.objc_autoreleasePoolPop.argtypes = (_ptr,)
+    pool = objc.objc_autoreleasePoolPush()
+    try:
+        yield
+    finally:
+        objc.objc_autoreleasePoolPop(pool)
+
+
 def run(poll_seconds: float = POLL_SECONDS) -> None:
     """Start the macOS menu-bar status item and run the AppKit event loop."""
     objc, _ = _runtime()
@@ -316,6 +333,10 @@ def run(poll_seconds: float = POLL_SECONDS) -> None:
         return snap
 
     def rebuild_menu() -> None:
+        with _autorelease_pool():
+            _rebuild_menu()
+
+    def _rebuild_menu() -> None:
         snap = update_status_bar()
         specs = build_menu_items(snap)
         _msg(menu, "removeAllItems", restype=None)
@@ -376,7 +397,8 @@ def run(poll_seconds: float = POLL_SECONDS) -> None:
     def handle_tick() -> None:
         if dirty.is_set() or (time.monotonic() - last_refresh[0]) >= poll_seconds:
             dirty.clear()
-            update_status_bar()
+            with _autorelease_pool():
+                update_status_bar()
 
     _DISPATCH["menu"] = rebuild_menu
     _DISPATCH["action"] = handle_action
@@ -400,7 +422,8 @@ def run(poll_seconds: float = POLL_SECONDS) -> None:
     _KEEP_ALIVE.append(delegate_instance)
     _msg(menu, "setDelegate:", delegate_instance, restype=None, argtypes=(_ptr,))
 
-    update_status_bar()
+    with _autorelease_pool():
+        update_status_bar()
     _msg(
         _class("NSTimer"),
         "scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:",
