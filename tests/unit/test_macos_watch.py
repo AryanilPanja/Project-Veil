@@ -59,11 +59,38 @@ class Script:
             )
 
 
-def test_copy_runs_once_and_own_write_is_skipped():
-    # start 5; poll 5; poll 6 (copy) -> re-read 7 (veil's write); poll 7; poll 7
+def test_copy_then_own_write_each_get_one_run():
+    # start 5; poll 5; poll 6 (copy) -> on_copy; poll 7 (veil's own write: the callback
+    # skips it as its own); poll 7; poll 7
     script = Script([5, 5, 6, 7, 7, 7])
     script.run()
-    assert script.copies == 1
+    assert script.copies == 2
+
+
+def test_copy_made_while_on_copy_runs_is_not_absorbed():
+    counts = iter([5, 5, 6, 9, 9, 9])
+    seen: list[int] = []
+    state = {"count": 0}
+
+    def change_count():
+        state["count"] = next(counts)  # StopIteration ends the loop
+        return state["count"]
+
+    def on_copy():
+        # the user copies again (count 9) while the first copy is being sanitized
+        seen.append(state["count"])
+
+    with contextlib.suppress(StopIteration):
+        macwatch.run(
+            change_count,
+            on_copy,
+            lambda: True,
+            idle=lambda: 0.0,
+            sleep=lambda _s: None,
+            monotonic=lambda: 0.0,
+        )
+    # copy 6 ran, then the poll that read 9 ran again: the second copy is sanitized
+    assert seen == [6, 9]
 
 
 def test_polls_fast_while_active_and_slow_when_idle():

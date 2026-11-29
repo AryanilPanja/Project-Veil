@@ -8,8 +8,9 @@ about 50 ms; here a copy costs only the sanitize itself (about 8 ms).
 - Polling interval: ACTIVE_SECONDS while someone used the keyboard or mouse in the last
   IDLE_AFTER_SECONDS, IDLE_SECONDS otherwise (from CoreGraphics' idle time, no permission
   needed). A copy made after an idle stretch can wait up to IDLE_SECONDS.
-- Its own writes move the counter too: the counter is re-read after each sanitize, so they
-  never trigger another run.
+- Its own writes move the counter too: the next poll runs the sanitize once more and
+  `recent.consume` skips the text as veil's own (as `wl-paste --watch` does on Linux). The
+  count is taken before the sanitize, so a copy made while it runs is never absorbed.
 - The ON time is checked every CLOCK_CHECK_SECONDS; when it is up, veil switches OFF, which
   unloads the launchd agent and ends this process. If veil is OFF the loop exits (status 0, so
   launchd does not restart it).
@@ -75,8 +76,11 @@ def run(
         sleep(interval(idle()))
         count = change_count()
         if count != last:
+            # Record the count before sanitizing: veil's own write moves it once more, and
+            # the next poll sees that as a change (`recent.consume` skips it as veil's own).
+            # Re-reading after `on_copy()` would also absorb a copy made while it runs.
+            last = count
             on_copy()
-            last = change_count()  # veil's own write moved it too
         if monotonic() >= next_clock:
             if not on_clock():
                 return
