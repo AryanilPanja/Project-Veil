@@ -67,6 +67,45 @@ def test_reuses_existing_mount(temp_dir):
     assert not any(c[:3] == [ramdisk.DISKUTIL, "image", "attach"] for c in tools.calls)
 
 
+def test_second_call_runs_no_subprocess(temp_dir):
+    tools = FakeTools(temp_dir / "veil-runtime", mounted=True)
+    (temp_dir / "veil-runtime").mkdir(mode=0o700)
+    assert ramdisk.ensure(tools) == temp_dir / "veil-runtime"
+    first = len(tools.calls)
+    assert first > 0
+    assert ramdisk.ensure(tools) == temp_dir / "veil-runtime"
+    assert len(tools.calls) == first
+
+
+def _no_proc(_path):
+    raise FileNotFoundError
+
+
+def test_runtime_dir_twice_runs_no_subprocess(temp_dir, monkeypatch):
+    from veil import paths
+
+    tools = FakeTools(temp_dir / "veil-runtime", mounted=True)
+    (temp_dir / "veil-runtime").mkdir(mode=0o700)
+    monkeypatch.setattr(ramdisk, "_run", tools)
+    monkeypatch.setattr(paths.sys, "platform", "darwin")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(temp_dir))  # set, but macOS has no /proc
+    paths.runtime_dir(_no_proc)
+    first = len(tools.calls)
+    assert first > 0
+    assert paths.runtime_dir(_no_proc) == temp_dir / "veil-runtime" / "veil"
+    assert len(tools.calls) == first
+
+
+def test_changed_identity_triggers_a_full_check(temp_dir, monkeypatch):
+    tools = FakeTools(temp_dir / "veil-runtime", mounted=True)
+    (temp_dir / "veil-runtime").mkdir(mode=0o700)
+    ramdisk.ensure(tools)
+    first = len(tools.calls)
+    monkeypatch.setattr(ramdisk, "_identity", lambda _p: (1, 2))
+    ramdisk.ensure(tools)
+    assert len(tools.calls) > first
+
+
 def test_refuses_a_disk_backed_image(temp_dir):
     (temp_dir / "veil-runtime").mkdir(mode=0o700)
     tools = FakeTools(temp_dir / "veil-runtime", image="/Users/x/disk.dmg", mounted=True)

@@ -107,6 +107,7 @@ def _no_real_ramdisk(request, monkeypatch):
         raise AssertionError("a test tried to use the real macOS RAM disk")
 
     monkeypatch.setattr(ramdisk, "_run", forbidden)
+    ramdisk.reset_cache()
 
 
 class RecordingNotifier:

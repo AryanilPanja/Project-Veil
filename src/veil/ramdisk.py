@@ -6,8 +6,11 @@ mounts it inside the per-user temporary directory:
 - 16 MiB, `ram://` backed (memory only), HFS+, mounted `nobrowse,noexec,nosuid,nodev`
   (no Finder or Desktop icon) at `<DARWIN_USER_TEMP_DIR>/veil-runtime`. That parent is 0700,
   so other users cannot reach it.
-- Made on first use and kept until logout or `eject()`. Every call checks that the mount
-  point is a RAM-backed image before returning it; otherwise it refuses.
+- Made on first use and kept until logout or `eject()`. The first call in a process checks
+  that the mount point is a RAM-backed image (`mount`, `hdiutil info`); otherwise it refuses.
+  Later calls only `stat` the mount point and compare device and inode with the verified
+  ones, so the copy hot path runs no subprocess. A changed device or inode (unmounted,
+  replaced) triggers the full check again.
 - No root needed. Tools are run by absolute path, with fixed arguments and no user text.
 - Swap needs no check: macOS always encrypts swap.
 """
@@ -65,11 +68,36 @@ def mount_point() -> Path:
     return user_temp_dir() / VOLUME_NAME
 
 
+_verified: tuple[Path, int, int] | None = None  # (mount point, st_dev, st_ino) once verified
+
+
+def _identity(point: Path) -> tuple[int, int] | None:
+    try:
+        info = os.stat(point)
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino
+
+
+def reset_cache() -> None:
+    global _verified
+    _verified = None
+
+
 def ensure(run: Runner | None = None) -> Path:
-    """The mounted, verified RAM disk (created if missing)."""
-    run = run or _run
+    """The mounted, verified RAM disk (created if missing).
+
+    Verified once per process; later calls re-check only the mount point's device and inode.
+    """
+    global _verified
     point = mount_point()
     _check_owned_dir(point.parent, "the per-user temporary directory")
+    if _verified is not None and _verified[0] == point:
+        if _identity(point) == _verified[1:]:
+            _check_owned_dir(point, "the RAM disk mount point")
+            return point
+        _verified = None
+    run = run or _run
     device = mounted_device(point, run)
     if device is None:
         device = _create(point, run)
@@ -77,12 +105,16 @@ def ensure(run: Runner | None = None) -> Path:
         raise UnsafeEnvironment(
             "the runtime directory is not in memory (RAM disk); refusing to write plaintext there"
         )
+    identity = _identity(point)
+    if identity is not None:
+        _verified = (point, *identity)
     return point
 
 
 def eject(run: Runner | None = None) -> bool:
     """Unmount and free the RAM disk. True if one was mounted."""
     run = run or _run
+    reset_cache()
     device = mounted_device(mount_point(), run)
     if device is None:
         return False

@@ -52,13 +52,13 @@ def runtime_base(read: TextReader = _read_text) -> Path:
     """The validated base runtime directory (not yet the veil subdirectory).
 
     macOS has no tmpfs: without an explicit XDG_RUNTIME_DIR, the base is veil's verified
-    RAM disk (ramdisk.py), made on first use.
+    RAM disk (ramdisk.py), made on first use. With XDG_RUNTIME_DIR set, the Linux checks run
+    (tests inject a /proc reader); macOS has no /proc/self/mountinfo, so there the RAM disk is
+    used as well, since nothing else can prove the directory is in memory.
     """
     value = os.environ.get("XDG_RUNTIME_DIR", "").strip()
     if sys.platform == "darwin" and not value:
-        from veil import ramdisk  # lazy: only macOS, only when plaintext needs a home
-
-        return ramdisk.ensure()
+        return _ramdisk_base()
     base = Path(value) if value and Path(value).is_absolute() else Path(f"/run/user/{os.getuid()}")
     try:
         info = base.lstat()
@@ -74,12 +74,24 @@ def runtime_base(read: TextReader = _read_text) -> Path:
         raise UnsafeEnvironment("the runtime directory is accessible to other users")
     # Resolve symlinked parents first: the mount table holds real paths, and a lexical match
     # would let `<tmpfs>/link-to-disk/dir` pass as memory (sweep 2026-10-26).
-    fstype = filesystem_of(Path(os.path.realpath(base)), read("/proc/self/mountinfo"))
+    try:
+        mountinfo = read("/proc/self/mountinfo")
+    except FileNotFoundError:
+        if sys.platform == "darwin":
+            return _ramdisk_base()
+        raise UnsafeEnvironment("cannot check the runtime directory (no /proc)") from None
+    fstype = filesystem_of(Path(os.path.realpath(base)), mountinfo)
     if fstype not in MEMORY_FILESYSTEMS:
         raise UnsafeEnvironment(
             "the runtime directory is not in memory (tmpfs); refusing to write plaintext there"
         )
     return base
+
+
+def _ramdisk_base() -> Path:
+    from veil import ramdisk  # lazy: only macOS, only when plaintext needs a home
+
+    return ramdisk.ensure()
 
 
 def runtime_dir(read: TextReader = _read_text) -> Path:
