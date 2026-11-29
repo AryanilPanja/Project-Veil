@@ -315,6 +315,16 @@ def shortcut_service(monkeypatch):
     monkeypatch.setattr(shortcuts, "JeepneyShortcuts", lambda *a, **k: fake)
     monkeypatch.setattr(shortcuts, "kbuildsycoca", lambda *a, **k: rebuild)
     monkeypatch.setattr(shortcuts, "_run_shortcuts", fake_run_shortcuts)
+    monkeypatch.setattr(shortcuts, "_shortcuts_binary", lambda: shortcuts.SHORTCUTS_BIN)
+
+    real_run = subprocess.run
+
+    def guarded_run(argv, *args, **kwargs):
+        if list(argv)[:1] == [shortcuts.SHORTCUTS_BIN] or list(argv)[:1] == ["shortcuts"]:
+            pytest.fail("a test reached the real `shortcuts` binary")
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr(shortcuts.subprocess, "run", guarded_run)
     return fake
 
 

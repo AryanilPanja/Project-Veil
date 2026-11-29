@@ -10,7 +10,7 @@ shared, and a fix in one is a fix in both.
 uv tool install git+https://github.com/VA24d/veil-macos   # or: uv sync in a clone
 veil persona import persona.yaml     # encrypts it; the key goes into the login Keychain
 veil on                              # starts the copy watcher (a launchd agent)
-veil install-shortcuts --open        # exports & signs .shortcut workflows for Shortcuts.app
+veil install-shortcuts --open        # exports .shortcut workflows for Shortcuts.app
 veil menubar                         # optional: menu-bar status item (veil ON / OFF)
 ```
 
@@ -36,7 +36,7 @@ veil menubar                         # optional: menu-bar status item (veil ON /
 | `/run/user/<uid>` tmpfs for plaintext | 16 MiB `ram://` disk in the per-user temp dir | `ramdisk.py` |
 | `prctl(PR_SET_DUMPABLE, 0)` | `ptrace(PT_DENY_ATTACH)` | `hardening.py` |
 | zram / dm-crypt swap check | always encrypted (macOS default since 10.7) | `paths.py` |
-| KDE global shortcuts | signed `.shortcut` workflows for Shortcuts.app | `shortcuts.py` |
+| KDE global shortcuts | `.shortcut` workflows for Shortcuts.app (signing is opt-in) | `shortcuts.py` |
 
 - Klipper history cleanup has no macOS counterpart.
 - veil marks its writes with the [nspasteboard.org](http://nspasteboard.org) types
@@ -58,13 +58,29 @@ veil menubar                         # optional: menu-bar status item (veil ON /
 - No `security` or `pbpaste` subprocesses on the hot path. `security add-generic-password -w`
   would also put the key in the process list.
 
+## Shortcut export and the network
+
+`veil install-shortcuts` writes one `.shortcut` workflow per hotkey into veil's data folder and
+makes no network call. The workflow runs `<python> -m veil ...`, so it holds the path of the
+interpreter that exported it (usually a path under your home folder).
+
+Recent macOS versions may refuse to open an unsigned workflow. `veil install-shortcuts --sign`
+runs `/usr/bin/shortcuts sign --mode anyone` on each file. Apple documents that signing
+goes through its servers, so with `--sign` the workflow, including the interpreter path, is
+sent to Apple. This is the only place veil's macOS code can touch the network, and it is off by
+default. Without `--sign`, add the hotkeys by hand with `veil install-shortcuts --print`.
+
+veil calls `/usr/bin/shortcuts` by absolute path, never through `PATH`.
+
 ## The copy watcher
 
 - `veil on` writes `~/Library/LaunchAgents/io.github.veil.watch.plist` and loads it. `veil off`
   unloads it and deletes the plist, so nothing starts at the next login while veil is OFF.
 - The watcher reads `NSPasteboard.changeCount` every 0.25 s while the keyboard or mouse was
-  used in the last minute, and every 1 s after that. When the counter moves it sanitizes directly
-  in the same process, then re-reads the counter, so its own write never triggers another run.
+  used in the last minute, and every 1 s after that. When the counter moves it records the new
+  count and sanitizes directly in the same process. Its own write moves the counter once more;
+  the next poll runs the sanitize again and the text is skipped as veil's own, as on Linux.
+  Recording the count first means a copy made while a sanitize runs is never missed.
 - Battery: a poll is one Objective-C message; the process sleeps the rest of the time. Idle
   time comes from CoreGraphics and needs no Accessibility permission.
 - Window: a paste within 0.25 s of a copy (1 s after an idle minute) can still carry the
@@ -83,7 +99,11 @@ RAM disk:
 - Created on first use with `diskutil image attach ram://32768` and `newfs_hfs`, mounted
   `nobrowse,noexec,nosuid,nodev` (no Finder icon) at `<DARWIN_USER_TEMP_DIR>/veil-runtime`.
 - The parent directory must be yours with mode 0700, and `hdiutil info` must report the image
-  as `ram://`. Otherwise veil refuses to write plaintext.
+  as `ram://`. Otherwise veil refuses to write plaintext. This check runs once per process;
+  later calls only compare the mount point's device and inode with the verified ones, so the
+  copy path starts no subprocess. If they change, the full check runs again.
+- `XDG_RUNTIME_DIR` is honoured only where `/proc/self/mountinfo` exists; on macOS it is not,
+  so the RAM disk is used.
 - No root needed. It stays mounted until you log out or eject it; the editor's files are
   deleted when the edit ends.
 

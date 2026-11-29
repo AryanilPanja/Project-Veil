@@ -16,7 +16,7 @@ Changes in the veil-macos fork of Project Veil by Aryanil Panja.
   - notifications, the ask-before-send dialog and the OFF confirmation through `osascript`;
   - plaintext for `veil persona edit` on a verified `ram://` RAM disk;
   - debugger attach denied with `ptrace(PT_DENY_ATTACH)`;
-  - signed `.shortcut` workflow export for Shortcuts.app (`veil install-shortcuts --open`);
+  - `.shortcut` workflow export for Shortcuts.app (`veil install-shortcuts --open`; `--sign` is opt-in and contacts Apple's signing servers);
   - sanitize-then-paste (`veil clip paste`) via CoreGraphics `CGEventPost` (`Cmd+V`, with Accessibility check and modifier-release wait);
   - menu-bar status and quick-toggle accessory app (`veil menubar`) via AppKit `NSStatusBar` over ctypes.
 - `veil audit --format json`: machine-readable value-free JSON findings (`line`, `column`, `path`, `kind`).

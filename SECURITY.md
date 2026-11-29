@@ -40,4 +40,7 @@ Out of scope, documented limits:
 - Error messages and notifications carry field paths and counts, never values.
 - Plaintext is written only to tmpfs (Linux) or a verified `ram://` disk (macOS); the process
   disables core dumps and debugger attach.
-- No network access. veil never sends anything anywhere.
+- No network access. veil never sends anything anywhere. One opt-in exception on macOS:
+  `veil install-shortcuts --sign` runs `/usr/bin/shortcuts sign --mode anyone`, which uses
+  Apple's signing servers and sends them the workflow (it contains the interpreter path, so
+  usually a home path). It is off by default; see `docs/macos.md`.

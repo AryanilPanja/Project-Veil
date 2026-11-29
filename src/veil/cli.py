@@ -166,6 +166,14 @@ def build_parser() -> argparse.ArgumentParser:
         dest="open_files",
         help="macOS: open the exported .shortcut files in Shortcuts.app to import them",
     )
+    shortcuts.add_argument(
+        "--sign",
+        action="store_true",
+        help=(
+            "macOS: sign the exported workflows with `shortcuts sign --mode anyone`; this "
+            "contacts Apple's signing servers and sends them the workflow (off by default)"
+        ),
+    )
     mode = shortcuts.add_mutually_exclusive_group()
     mode.add_argument("--remove", action="store_true", help="remove veil's hotkeys again")
     mode.add_argument(
@@ -553,8 +561,8 @@ def _macos_shortcuts_command(args: argparse.Namespace, chosen, shortcuts) -> int
                 all_ok = False
             ui.out(f"  {s.name:<10} {shortcuts.macos_keys(s.keys):<20} {in_app}")
         return int(ExitCode.OK if all_ok else ExitCode.FINDINGS)
-    exports = shortcuts.export_macos_shortcuts(chosen=chosen)
-    ui.out(f"Exported Shortcuts.app workflows to {shortcuts.macos_shortcuts_dir()}:")
+    exports = shortcuts.export_macos_shortcuts(chosen=chosen, sign=args.sign)
+    ui.out("Exported Shortcuts.app workflows to veil's data folder:")
     for item in exports:
         badge = "signed" if item.signed else "unsigned"
         ui.out(f"  {shortcuts.macos_keys(item.shortcut.keys):<20} {item.path.name} ({badge})")

@@ -17,6 +17,7 @@ the clipboard or the persona.
 """
 
 import contextlib
+import os
 import re
 import shlex
 import shutil
@@ -258,12 +259,22 @@ def _run_shortcuts(
     )
 
 
+SHORTCUTS_BIN = "/usr/bin/shortcuts"
+
+
+def _shortcuts_binary() -> str | None:
+    """The system `shortcuts` tool by absolute path (never looked up on PATH), if present."""
+    return SHORTCUTS_BIN if os.access(SHORTCUTS_BIN, os.X_OK) else None
+
+
 def macos_installed_names(
-    which: Callable[[str], str | None] = shutil.which,
-    run: Callable[..., subprocess.CompletedProcess[str]] = _run_shortcuts,
+    which: Callable[[], str | None] | None = None,
+    run: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> set[str] | None:
     """Shortcut names currently registered in Shortcuts.app, or None if unavailable."""
-    exe = which("shortcuts")
+    which = which or _shortcuts_binary
+    run = run or _run_shortcuts
+    exe = which()
     if not exe:
         return None
     try:
@@ -280,16 +291,22 @@ def export_macos_shortcuts(
     command: Sequence[str] | None = None,
     chosen: Sequence[Shortcut] = SHORTCUTS,
     *,
-    sign: bool = True,
-    which: Callable[[str], str | None] = shutil.which,
-    run: Callable[..., subprocess.CompletedProcess[str]] = _run_shortcuts,
+    sign: bool = False,
+    which: Callable[[], str | None] | None = None,
+    run: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> list[MacosExport]:
-    """Write (and sign with `/usr/bin/shortcuts sign --mode anyone` when available) .shortcut
-    files ready to open and import in Shortcuts.app."""
+    """Write .shortcut files ready to open and import in Shortcuts.app.
+
+    With `sign=True` each file is also signed by `/usr/bin/shortcuts sign --mode anyone`. That
+    step is opt-in because Apple's signing servers are contacted and the workflow (which holds
+    the interpreter path, so usually a home path) is sent to them. The default makes no
+    network call."""
+    which = which or _shortcuts_binary
+    run = run or _run_shortcuts
     command = veil_command() if command is None else list(command)
     folder = macos_shortcuts_dir() if dest_dir is None else dest_dir
     folder.mkdir(parents=True, exist_ok=True)
-    shortcuts_bin = which("shortcuts") if sign else None
+    shortcuts_bin = which() if sign else None
     exports: list[MacosExport] = []
     for shortcut in chosen:
         if shortcut.name not in MACOS_SHORTCUTS:

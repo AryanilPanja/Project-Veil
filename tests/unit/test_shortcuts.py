@@ -719,14 +719,11 @@ def test_macos_cli_exports_workflows_and_prints_steps(monkeypatch, capsys):
     from veil import cli, shortcuts
 
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(
-        shortcuts.shutil,
-        "which",
-        lambda name: "/usr/bin/shortcuts" if name == "shortcuts" else None,
-    )
     assert cli.main(["install-shortcuts"]) == 0
     out = capsys.readouterr().out
     assert "Shortcuts.app" in out
+    assert str(shortcuts.macos_shortcuts_dir().parent) not in out
+    assert "unsigned" in out
     assert "veil-sanitize.shortcut" in out
     assert "veil-paste.shortcut" in out
     folder = shortcuts.macos_shortcuts_dir()
@@ -758,6 +755,28 @@ def test_macos_cli_exports_workflows_and_prints_steps(monkeypatch, capsys):
     assert cli.main(["install-shortcuts", "--print"]) == 0
     assert "Run Shell Script" in capsys.readouterr().out
     assert not (folder / "veil-sanitize.shortcut").exists()
+
+
+def test_macos_signing_is_opt_in(monkeypatch, capsys):
+    from veil import cli
+
+    calls: list[list[str]] = []
+    real = shortcuts._run_shortcuts
+    monkeypatch.setattr(
+        shortcuts, "_run_shortcuts", lambda argv, **kw: calls.append(list(argv)) or real(argv, **kw)
+    )
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert cli.main(["install-shortcuts"]) == 0
+    assert not [c for c in calls if "sign" in c]
+    assert "unsigned" in capsys.readouterr().out
+    assert cli.main(["install-shortcuts", "--sign"]) == 0
+    assert [c for c in calls if c[:3] == ["/usr/bin/shortcuts", "sign", "--mode"]]
+    assert "(signed)" in capsys.readouterr().out
+
+
+def test_tests_cannot_reach_the_real_shortcuts_binary():
+    with pytest.raises(pytest.fail.Exception):
+        shortcuts.subprocess.run(["/usr/bin/shortcuts", "list"])
 
 
 def test_macos_shortcut_workflow_is_valid_binary_plist():
