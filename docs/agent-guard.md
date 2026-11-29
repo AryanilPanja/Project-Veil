@@ -29,8 +29,12 @@ the agent can edit:
   isolated mode: the current directory is not put on `sys.path` (so a `./veil/__main__.py`
   the agent writes is not picked up) and `PYTHON*` environment variables and the user site
   are ignored. The hook reads no `PYTHON*` variable; `HOME` and `XDG_STATE_HOME` still work.
-- `veil agent-guard doctor` warns when the veil it runs from is imported from inside the
-  project directory or is an editable install.
+- `veil agent-guard install` refuses to run when the veil running it is imported from inside
+  the project directory or is an editable install (exit code 2). `--allow-editable` installs
+  anyway and prints a warning.
+- `veil agent-guard doctor` checks the interpreter recorded in the installed hooks: it warns
+  if that interpreter is missing, or if the veil it imports is inside the project directory
+  or is an editable install.
 
 Start with `veil agent-guard install --warn` when trying the guard on a repository. In
 `--warn` mode, pre-tool rule matches prompt Claude Code to ask for your confirmation instead
@@ -105,7 +109,7 @@ Blocked before they run (exit 2 plus a `deny` decision):
   (`~/.local/share/veil`) and runtime directory (`$XDG_RUNTIME_DIR/veil`, `/run/user/*/veil`);
   `~/.ssh`, `~/.gnupg`, the Keychain.
 - Clipboard and keychain tools: `pbpaste`, `pbcopy`, `osascript`, `wl-paste`, `xclip`,
-  `security find-generic-password` and similar, `secret-tool`, `kwallet-query`, `keyring`,
+  `security find-generic-password` and similar, `secret-tool`, `kwallet-query`, `keyring get`/`set`/`del`,
   `busctl`, `dbus-send`, `qdbus`. Quote tricks such as
   `p''bpaste` are caught.
 - `veil off`, `veil reverse`, `veil persona edit`, `veil install-shortcuts` (also with
@@ -236,7 +240,8 @@ environment, and reports:
   `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT`);
 - `cleanupPeriodDays` over 30: Claude Code keeps plaintext transcripts in
   `~/.claude/projects/` that long;
-- whether veil is imported from inside the project or is an editable install;
+- whether the interpreter recorded in the hooks exists and imports veil from outside the
+  project, not from an editable install;
 - whether `test_command` is set (it runs unsandboxed);
 - whether the second reviewer is on and `agy` is found.
 
@@ -246,17 +251,29 @@ only at claude.ai/settings/data-privacy-controls.
 
 ## Limits
 
-- The sandbox is the hard boundary. The pre-tool hook matches commands and paths; a
-  program can write files in ways no pattern list covers. The Stop review then sees the
-  result in the diff.
-- Known ways around the pre-tool hook. The sandbox, not the hook, is what holds against
-  these:
+- The sandbox covers files and network for the commands it runs. It does not cover everything
+  the hook covers. The pre-tool hook matches commands and paths; a program can write files in
+  ways no pattern list covers. The Stop review then sees the result in the diff.
+- The clipboard is the hook's job alone. Claude Code's sandbox restricts files and network; it
+  does not block clipboard access (the Wayland socket, the macOS pasteboard). The deny rules
+  and the hook are the only layer there, so the bypasses below apply to the clipboard in full.
+- Known ways around the pre-tool hook. The sandbox limits some of them (file reads and
+  writes, network) but not the clipboard:
   - Grep's `glob` field is not matched against the protected paths.
   - Indirection through a variable: `p=pbpaste; $p`, or any command built at run time from
     parts the hook sees only as text.
   - Write a script (or a test, `conftest.py`, a Makefile target) that does the forbidden
     thing, then run it. The hook sees the script's name when it runs, not what it does; the
     Stop review may flag the new file.
+- `test_command` runs unsandboxed. The Stop hook starts it outside the sandbox, so test code
+  the agent wrote runs with your full access. It is off by default; leave it off unless you
+  accept that.
+- The hooks themselves run outside the sandbox. Whatever veil code they import runs with your
+  full access, which is why `install` refuses an editable or in-project veil.
+- Permission rules for absolute paths need a leading `//` (`Read(//run/user/*/veil/**)`); a
+  single `/` means project-relative in Claude Code. It is not confirmed that
+  `sandbox.filesystem.denyRead` accepts `*` globs, so the `/run/user/*/veil` entry there may
+  match nothing. The hook and the `//` deny rules cover that directory either way.
 - The review reads `git diff`. Changes outside the repository are seen only through the
   session log.
 - A HIGH finding sends the agent back once. If you asked for the change (deleting a test on

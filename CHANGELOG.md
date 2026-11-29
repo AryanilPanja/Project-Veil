@@ -44,6 +44,11 @@ Changes in the veil-macos fork of Project Veil by Aryanil Panja.
   exactly that, and writes `CLAUDE.md`/`AGENTS.md` only with `--notice`; the second-model
   request goes to `agy` on stdin and model text is kept out of notifications and terminal
   output; high findings exit with `FINDINGS` (1).
+- agent-guard second review round: `install` refuses a veil that is an editable install or
+  imported from inside the project (exit 2) unless `--allow-editable` is passed, and `doctor`
+  checks the interpreter recorded in the hooks; absolute `/run/user` permission rules use the
+  `//` form; only `keyring get`, `keyring set` and `keyring del` are blocked, so
+  `grep keyring src/` runs; the docs say the sandbox does not cover the clipboard.
 - `SECURITY.md`, `CONTRIBUTING.md`, `docs/release.md`.
 - An ASCII banner for interactive `veil` and `veil --help`.
 - PNG and JPEG images on the clipboard lose their metadata (EXIF, GPS, XMP, PNG text chunks,
