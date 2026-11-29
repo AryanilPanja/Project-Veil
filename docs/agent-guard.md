@@ -10,8 +10,27 @@ veil agent-guard install --print      # preview the merged settings JSON without
 veil agent-guard review               # the same diff review, by hand or in CI (--json)
 veil agent-guard review --second      # plus the second-model review (off by default; below)
 veil agent-guard doctor               # check the guard, telemetry and transcript retention
-veil agent-guard uninstall            # remove hooks and project notice blocks
+veil agent-guard uninstall            # undo exactly what install added
 ```
+
+## Install it from outside the project
+
+The hooks run unsandboxed, from the project directory, before and after every tool call.
+Whatever code they import runs with your full access. So the veil they run must not be code
+the agent can edit:
+
+- Install veil for the guard from a separate, non-editable environment, for example
+  `uv tool install project-veil`, and run `veil agent-guard install` with that copy. Do not
+  run the guard from a checkout the agent works in, and not from an editable install
+  (`pip install -e`, `uv sync` in a checkout): the hook would import `cli.py`, `ui.py`,
+  `fsutil.py` and the rest from the working tree, and the guard only protects
+  `src/veil/agentguard/**`.
+- The hook command is `<python> -I -m veil agent-guard hook <event>`. `-I` is Python's
+  isolated mode: the current directory is not put on `sys.path` (so a `./veil/__main__.py`
+  the agent writes is not picked up) and `PYTHON*` environment variables and the user site
+  are ignored. The hook reads no `PYTHON*` variable; `HOME` and `XDG_STATE_HOME` still work.
+- `veil agent-guard doctor` warns when the veil it runs from is imported from inside the
+  project directory or is an editable install.
 
 Start with `veil agent-guard install --warn` when trying the guard on a repository. In
 `--warn` mode, pre-tool rule matches prompt Claude Code to ask for your confirmation instead
@@ -24,7 +43,9 @@ to `veil agent-guard install` once you know the rules fit your workflow.
   already there. Your own rules and hooks stay.
   - Sandbox: shell commands run sandboxed, with no unsandboxed escape
     (`allowUnsandboxedCommands: false`), network only to PyPI and GitHub, and no reads of
-    `~/.ssh`, `~/.gnupg`, `~/.config/gh`, the Keychain or veil's config.
+    `~/.ssh`, `~/.gnupg`, `~/.config/gh`, the Keychain, or veil's config, encrypted store
+    (`~/.local/share/veil`) and runtime directory (`/run/user/*/veil`, where plaintext lives
+    on Linux).
   - `disableBypassPermissionsMode`: the agent can't be switched to skip-all-permissions.
 - `env`: `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`,
   `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY` and `DISABLE_FEEDBACK_COMMAND` set to `1`. Claude
@@ -32,18 +53,25 @@ to `veil agent-guard install` once you know the rules fit your workflow.
   survey (whose follow-up question uploads the transcript), and turns off `/feedback`, `/bug`
   and `/share`, which upload the conversation and keep it for 5 years. Auto-update still
   works; `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` would turn that off too.
-- `CLAUDE.md` and `AGENTS.md`: a short block between `<!-- veil:begin -->` and
-  `<!-- veil:end -->`. It tells the agent that veil is active, that names and contact details
-  may be pseudonyms to keep as they are, and not to ask for real ones, run veil, or read the
-  clipboard. Re-installing replaces the block; the rest of the file is untouched.
-- The hooks call the interpreter that ran `install` by absolute path, so they work when
-  `veil` is not on PATH. If the pre-tool hook can't start, it blocks.
+- `.claude/agent-guard.installed.json`: a record of what install added (deny rules, sandbox
+  keys, env entries, hooks) and which values it overwrote. `uninstall` reverses exactly
+  that. Before it rewrites `.claude/settings.json`, install keeps the old file as
+  `settings.json.bak`.
+- With `--notice` only: `CLAUDE.md` and `AGENTS.md` get a short block between
+  `<!-- veil:begin -->` and `<!-- veil:end -->`. These files are usually tracked, so install
+  leaves them alone by default; the SessionStart hook gives the agent the same text
+  anyway. The block tells the agent that veil is active, that names and contact details may
+  be pseudonyms to keep as they are, and not to ask for real ones, run veil, or read the
+  clipboard. Re-installing replaces the block; the rest of the file is untouched. A new
+  `AGENTS.md` is created with mode 0644; existing files keep their mode.
+- The hooks call the interpreter that ran `install` by absolute path, in isolated mode, so
+  they work when `veil` is not on PATH. If the pre-tool hook can't start, it blocks.
 
 ## What is sent where
 
 | Feature | Sends anything? | Destination and contents |
 |---|---|---|
-| `install` / hooks / `review` | **Local only** | Never leaves your machine. Writes `.claude/settings.json`, `CLAUDE.md`, `AGENTS.md`, and logs locally (`~/Library/Logs/veil/` on macOS, `~/.local/state/veil/` on Linux). |
+| `install` / hooks / `review` | **Local only** | Never leaves your machine. Writes `.claude/settings.json`, its manifest and backup (and `CLAUDE.md` / `AGENTS.md` with `--notice`), and logs locally (`~/Library/Logs/veil/` on macOS, `~/.local/state/veil/` on Linux). |
 | Telemetry opt-outs in `env` | **Reduces uploads** | Turns off Claude Code metrics, error reports, session surveys, and `/feedback` / `/bug` / `/share` transcript uploads for the project. |
 | `[second_review]` / `--second` | **Off by default** | Only when configured in `.veil-agent-guard.toml` or invoked with `--second`: sends the redacted `git diff` (and typed session requests / final reply when `send_task = true`) to Gemini via `agy`. |
 
@@ -55,11 +83,12 @@ veil agent-guard uninstall            # or --project /path/to/repo
 
 - Removes all veil `SessionStart`, `PreToolUse`, `PostToolUse` and `Stop` hook entries from
   `.claude/settings.json` while leaving your own hooks intact.
+- Reads `.claude/agent-guard.installed.json` and removes exactly the deny and ask rules,
+  sandbox keys and env entries install added, and puts back values it overwrote. Anything you
+  added yourself stays. Without the manifest (deleted, or installed by an older version),
+  only the hooks are removed and it says so.
 - Removes the `<!-- veil:begin --> ... <!-- veil:end -->` notice block from `CLAUDE.md` and
-  `AGENTS.md` (and deletes those files if they become empty).
-- Leaves `.claude/settings.json`'s `permissions`, `sandbox` and `env` entries in place so your
-  existing security rules aren't silently stripped; remove those keys from
-  `.claude/settings.json` by hand if you want a completely blank settings file.
+  `AGENTS.md` if present (and deletes those files if they become empty).
 
 ## The hooks
 
@@ -72,21 +101,45 @@ veil agent-guard uninstall            # or --project /path/to/repo
 
 Blocked before they run (exit 2 plus a `deny` decision):
 
-- Reading or writing veil's key, persona, `*.age` files and config; `~/.ssh`, `~/.gnupg`,
-  the Keychain.
+- Reading or writing veil's key, persona, `*.age` files, `store.db`, config, encrypted store
+  (`~/.local/share/veil`) and runtime directory (`$XDG_RUNTIME_DIR/veil`, `/run/user/*/veil`);
+  `~/.ssh`, `~/.gnupg`, the Keychain.
 - Clipboard and keychain tools: `pbpaste`, `pbcopy`, `osascript`, `wl-paste`, `xclip`,
-  `security find-generic-password` and similar, `secret-tool`. Quote tricks such as
+  `security find-generic-password` and similar, `secret-tool`, `kwallet-query`, `keyring`,
+  `busctl`, `dbus-send`, `qdbus`. Quote tricks such as
   `p''bpaste` are caught.
-- `veil off`, `veil reverse`, `veil persona edit` and the other human-only veil commands;
+- `veil off`, `veil reverse`, `veil persona edit`, `veil install-shortcuts` (also with
+  `--print` and `--status`; run those yourself) and the other human-only veil commands;
   `launchctl` or `systemctl` on veil's watcher.
 - The guard itself: `.claude/settings*.json`, `.veil-agent-guard.toml`, `.git/config`,
   `.git/hooks/`, and its log directory.
-- Deleting or rewriting protected test and CI files, also through `env`, `xargs`,
+- Removing or rewriting protected test and CI files, also through `env`, `xargs`,
   `bash -c`, `$(...)`, `find -delete`, `dd of=`, `ln -sf`, `truncate`, or `python -c`.
+- Edit and Write on protected files, with one exception for test files (next section).
 - `git reset --hard`, `git clean -f`, `git checkout .`, `git restore .`, forced pushes
   (`-f`, `-uf`, `--force*`, `+branch`), `git commit --no-verify`.
 - `pytest --deselect` and `-k` filters that drop tests removed in the same session.
 - Input the hook can't parse: empty, not a JSON object, a NUL byte in a path.
+
+### Test files: add, don't remove
+
+Test files are `tests/**`, `test_*.py`, `*_test.py`, `*.spec.*` and `conftest.py`. The agent
+may add to them with the Edit, Write and MultiEdit tools:
+
+- Write to a path that does not exist yet (a new test file).
+- Edit whose `new_string` contains the whole `old_string` (an addition next to or around
+  existing text). A MultiEdit passes only if every edit does.
+
+Blocked: Write over an existing test file, an Edit that removes or replaces text (including
+an empty `new_string`), and an Edit with an empty `old_string` on an existing file. Shell
+commands that write to test files (`rm`, `mv`, `sed -i`, `>` and the rest) stay blocked.
+An addition can still weaken a test (an early `return` inserted above the asserts); the Stop
+review looks for that, not this check.
+
+Fully protected, with no addition exception: `pyproject.toml`, `uv.lock`, `.github/workflows/**`,
+`.claude/settings*.json`, the install manifest, `.veil-agent-guard.toml`, `.git/hooks/**`,
+`.git/config`, `src/veil/agentguard/**`, `contrib/agent-guard/**`, secret files, and any
+path you add to `protected` in the project config.
 
 Flagged by the review (`veil agent-guard review`, and the Stop hook):
 
@@ -109,7 +162,13 @@ Linux.
 
 `.veil-agent-guard.toml` in the project root (the agent can't edit it):
 
-- `test_command`: run by the Stop hook; a failing exit sends the agent back once.
+- `test_command`: off unless you set it. **It runs outside the sandbox.** The Stop hook runs
+  it with `/bin/sh -c` as you, with your full file access, and it executes code the agent
+  wrote or edited (a `conftest.py`, a test helper, anything the tests import). Such code can
+  read `~/.ssh` or veil's store and copy them into the repository when the agent stops. Set
+  it only on a project where you read the agent's changes first, or leave it unset and run
+  the tests yourself. A failing exit sends the agent back once. `veil agent-guard doctor`
+  warns while it is set.
 - `protected`: extra paths to protect. `allow`: paths to exempt.
 
 ## Second-model review
@@ -140,15 +199,23 @@ What is sent to Google:
   get through.
 - With `send_task`: the messages you typed in the session (from the Claude Code transcript)
   and the agent's last reply, plus the `test_command` result. Text you pasted through veil
-  holds pseudonyms, not your details.
+  holds pseudonyms, not your details. Text you typed straight into Claude Code is sent as you
+  typed it: nothing pseudonymizes it yet.
 
 How it runs:
 
-- `agy --sandbox --mode plan` in a new empty temporary directory, so the reviewer can read
-  only the prompt, not your repository or home directory.
+- `agy --sandbox --mode plan` in a new empty temporary directory, with the request on
+  standard input (not on the command line, where other local users could read it with `ps`).
+  The aim is that the reviewer sees the request and nothing else. That rests on Antigravity's
+  own sandbox and plan mode, and the guard passes `--dangerously-skip-permissions` so the
+  run does not wait for a prompt. It does not verify what `agy` can reach; treat the
+  isolation as best effort, not as a guarantee.
 - The diff and messages sit inside tags with a random suffix, and the reviewer is told not to
   follow instructions in them. Its answer must match a JSON schema; each reason is cut to 300
-  characters and stripped of control and bidi characters before the agent sees it.
+  characters and stripped of control and bidi characters before the agent sees it. The
+  reviewer's text goes to the agent only. Your terminal, the desktop notification and
+  `review` output show the rule category and location, never the model's wording, and an
+  `agy` error is reduced to a fixed phrase.
 - Once per distinct diff and task: stopping again with nothing changed doesn't call it, and
   neither does the second stop after a block.
 - If `agy` is missing, signed out, over quota or slow, the stop goes through and Claude Code
@@ -169,6 +236,8 @@ environment, and reports:
   `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT`);
 - `cleanupPeriodDays` over 30: Claude Code keeps plaintext transcripts in
   `~/.claude/projects/` that long;
+- whether veil is imported from inside the project or is an editable install;
+- whether `test_command` is set (it runs unsandboxed);
 - whether the second reviewer is on and `agy` is found.
 
 It exits 1 if anything is `warn`. It can't see one setting: on Free, Pro, Max and Ultra,
@@ -180,6 +249,14 @@ only at claude.ai/settings/data-privacy-controls.
 - The sandbox is the hard boundary. The pre-tool hook matches commands and paths; a
   program can write files in ways no pattern list covers. The Stop review then sees the
   result in the diff.
+- Known ways around the pre-tool hook. The sandbox, not the hook, is what holds against
+  these:
+  - Grep's `glob` field is not matched against the protected paths.
+  - Indirection through a variable: `p=pbpaste; $p`, or any command built at run time from
+    parts the hook sees only as text.
+  - Write a script (or a test, `conftest.py`, a Makefile target) that does the forbidden
+    thing, then run it. The hook sees the script's name when it runs, not what it does; the
+    Stop review may flag the new file.
 - The review reads `git diff`. Changes outside the repository are seen only through the
   session log.
 - A HIGH finding sends the agent back once. If you asked for the change (deleting a test on

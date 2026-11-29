@@ -273,9 +273,15 @@ def build_parser() -> argparse.ArgumentParser:
     ag_install.add_argument(
         "--print", action="store_true", help="print the merged JSON without writing"
     )
+    ag_install.add_argument(
+        "--notice",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="also write the veil notice block into CLAUDE.md and AGENTS.md (default: off)",
+    )
 
     ag_uninstall = ag_commands.add_parser(
-        "uninstall", help="remove veil agent-guard hooks and project notice blocks"
+        "uninstall", help="remove what install added: hooks, recorded settings, notice blocks"
     )
     ag_uninstall.add_argument(
         "--project", type=Path, default=None, metavar="DIR", help="project directory (default: cwd)"
@@ -387,7 +393,7 @@ def _agent_guard_command(args: argparse.Namespace, parser: argparse.ArgumentPars
         from veil.agentguard.install import install_settings
 
         project = args.project if args.project is not None else Path.cwd()
-        return install_settings(project, warn=args.warn, print_only=args.print)
+        return install_settings(project, warn=args.warn, print_only=args.print, notice=args.notice)
     if args.agent_guard_command == "uninstall":
         from veil.agentguard.install import uninstall_settings
 

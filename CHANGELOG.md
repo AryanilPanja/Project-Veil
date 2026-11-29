@@ -35,6 +35,15 @@ Changes in the veil-macos fork of Project Veil by Aryanil Panja.
 - `veil agent-guard doctor`: checks the hooks (including interpreter path existence and
   `CLAUDE.md`/`AGENTS.md` notice blocks), sandbox, telemetry opt-outs, OpenTelemetry
   prompt export, transcript retention (`cleanupPeriodDays`) and the second reviewer.
+- agent-guard hardening after review: hooks run as `python -I -m veil agent-guard hook ...`
+  (isolated mode); `doctor` warns about an editable or in-project veil and about a set
+  `test_command`, which runs unsandboxed; Linux secret locations (`~/.local/share/veil`,
+  `$XDG_RUNTIME_DIR/veil`, `/run/user/*/veil`, `store.db`), keyring and D-Bus tools and
+  `veil install-shortcuts` are blocked; the Edit and Write tools may add to test files but not
+  remove from them; `install` keeps a `.bak`, records what it added so `uninstall` removes
+  exactly that, and writes `CLAUDE.md`/`AGENTS.md` only with `--notice`; the second-model
+  request goes to `agy` on stdin and model text is kept out of notifications and terminal
+  output; high findings exit with `FINDINGS` (1).
 - `SECURITY.md`, `CONTRIBUTING.md`, `docs/release.md`.
 - An ASCII banner for interactive `veil` and `veil --help`.
 - PNG and JPEG images on the clipboard lose their metadata (EXIF, GPS, XMP, PNG text chunks,

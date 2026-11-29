@@ -125,7 +125,7 @@ def test_install_mode_flags_accepted(tmp_path, flag, capsys):
 
 
 def test_install_adds_session_start_hook_and_notice_blocks(tmp_path, capsys):
-    code = cli.main(["agent-guard", "install", "--project", str(tmp_path)])
+    code = cli.main(["agent-guard", "install", "--project", str(tmp_path), "--notice"])
     assert code == ExitCode.OK
     capsys.readouterr()
 
@@ -156,7 +156,9 @@ def test_install_updates_marked_block_in_place_preserving_surrounding_text(tmp_p
     agents_md = tmp_path / "AGENTS.md"
     agents_md.write_text("# Agents\n\nFollow style.\n", encoding="utf-8")
 
-    assert cli.main(["agent-guard", "install", "--project", str(tmp_path)]) == ExitCode.OK
+    assert (
+        cli.main(["agent-guard", "install", "--project", str(tmp_path), "--notice"]) == ExitCode.OK
+    )
     capsys.readouterr()
 
     updated_claude = claude_md.read_text(encoding="utf-8")
@@ -184,7 +186,9 @@ def test_install_print_does_not_write_notice_files(tmp_path, capsys):
 
 def test_uninstall_removes_hooks_and_notice_blocks(tmp_path, capsys):
     # Fresh install -> uninstall removes veil hooks and veil-only markdown files
-    assert cli.main(["agent-guard", "install", "--project", str(tmp_path)]) == ExitCode.OK
+    assert (
+        cli.main(["agent-guard", "install", "--project", str(tmp_path), "--notice"]) == ExitCode.OK
+    )
     capsys.readouterr()
 
     settings_path = tmp_path / ".claude" / "settings.json"
@@ -210,7 +214,9 @@ def test_uninstall_removes_hooks_and_notice_blocks(tmp_path, capsys):
     # Existing content in CLAUDE.md / AGENTS.md is preserved cleanly
     (tmp_path / "CLAUDE.md").write_text("# My Repo\n\nNotes here.\n", encoding="utf-8")
     (tmp_path / "AGENTS.md").write_text("# Custom Agents\n", encoding="utf-8")
-    assert cli.main(["agent-guard", "install", "--project", str(tmp_path)]) == ExitCode.OK
+    assert (
+        cli.main(["agent-guard", "install", "--project", str(tmp_path), "--notice"]) == ExitCode.OK
+    )
     assert cli.main(["agent-guard", "uninstall", "--project", str(tmp_path)]) == ExitCode.OK
     capsys.readouterr()
 
@@ -235,5 +241,116 @@ def test_pre_hook_that_cannot_start_blocks():
 
 def test_hook_path_with_spaces_is_quoted():
     assert install_mod._hook("post", python="/opt/my py/python").startswith(
-        "'/opt/my py/python' -m"
+        "'/opt/my py/python' -I -m"
     )
+
+
+def test_hook_runs_isolated_so_the_project_directory_is_not_on_sys_path(tmp_path):
+    """`-m` alone puts the cwd first on sys.path: a ./veil/__main__.py the agent wrote would run
+    outside the sandbox. With -I it does not."""
+    import subprocess
+
+    evil = tmp_path / "veil"
+    evil.mkdir()
+    (evil / "__init__.py").write_text("", encoding="utf-8")
+    (evil / "__main__.py").write_text(
+        "from pathlib import Path\nPath('pwned').write_text('x')\n", encoding="utf-8"
+    )
+    command = install_mod._hook("session-start")
+    assert " -I -m veil agent-guard hook " in command
+    subprocess.run(
+        ["/bin/sh", "-c", command], cwd=tmp_path, input=b"{}", capture_output=True, check=False
+    )
+    assert not (tmp_path / "pwned").exists()
+
+
+def test_install_does_not_touch_tracked_docs_by_default(tmp_path, capsys):
+    claude_md = tmp_path / "CLAUDE.md"
+    claude_md.write_text("# Mine\n", encoding="utf-8")
+    assert cli.main(["agent-guard", "install", "--project", str(tmp_path)]) == ExitCode.OK
+    assert "--notice" in capsys.readouterr().out
+    assert claude_md.read_text(encoding="utf-8") == "# Mine\n"
+    assert not (tmp_path / "AGENTS.md").exists()
+
+
+def test_notice_creates_agents_md_0644_and_keeps_existing_mode(tmp_path, capsys):
+    claude_md = tmp_path / "CLAUDE.md"
+    claude_md.write_text("# Mine\n", encoding="utf-8")
+    claude_md.chmod(0o664)
+    args = ["agent-guard", "install", "--project", str(tmp_path), "--notice"]
+    assert cli.main(args) == ExitCode.OK
+    capsys.readouterr()
+    assert stat.S_IMODE((tmp_path / "AGENTS.md").lstat().st_mode) == 0o644
+    assert stat.S_IMODE(claude_md.lstat().st_mode) == 0o664
+
+
+def test_install_keeps_a_backup_of_the_previous_settings(tmp_path, capsys):
+    claude_dir = tmp_path / ".claude"
+    claude_dir.mkdir(mode=0o700)
+    settings_path = claude_dir / "settings.json"
+    original = json.dumps({"customTopKey": 1}, indent=2) + "\n"
+    settings_path.write_text(original, encoding="utf-8")
+    assert cli.main(["agent-guard", "install", "--project", str(tmp_path)]) == ExitCode.OK
+    capsys.readouterr()
+    assert (claude_dir / "settings.json.bak").read_text(encoding="utf-8") == original
+
+
+def test_install_writes_a_manifest_and_uninstall_restores_the_original_exactly(tmp_path, capsys):
+    claude_dir = tmp_path / ".claude"
+    claude_dir.mkdir(mode=0o700)
+    settings_path = claude_dir / "settings.json"
+    original = {
+        "customTopKey": {"keep": True},
+        "env": {"DISABLE_TELEMETRY": "0", "MINE": "1"},
+        "permissions": {
+            "deny": ["Bash(*veil off*)", "Bash(*custom-deny*)"],
+            "disableBypassPermissionsMode": "ask-me",
+        },
+        "sandbox": {"network": {"allowedDomains": ["example.org"]}},
+        "hooks": {
+            "Stop": [{"hooks": [{"type": "command", "command": "my-stop-hook"}]}],
+        },
+    }
+    settings_path.write_text(json.dumps(original), encoding="utf-8")
+
+    args = ["agent-guard", "install", "--project", str(tmp_path)]
+    assert cli.main(args) == ExitCode.OK
+    assert cli.main(args) == ExitCode.OK  # re-install must not forget what the first one added
+    capsys.readouterr()
+
+    manifest = json.loads((claude_dir / install_mod.MANIFEST_NAME).read_text(encoding="utf-8"))
+    assert manifest["version"] == 1
+    assert any(e["path"] == ["sandbox", "enabled"] for e in manifest["keys"])
+    installed = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert installed["sandbox"]["enabled"] is True
+    assert installed["env"]["DISABLE_TELEMETRY"] == "1"
+
+    assert cli.main(["agent-guard", "uninstall", "--project", str(tmp_path)]) == ExitCode.OK
+    capsys.readouterr()
+    assert json.loads(settings_path.read_text(encoding="utf-8")) == original
+    assert not (claude_dir / install_mod.MANIFEST_NAME).exists()
+
+
+def test_uninstall_on_fresh_install_leaves_no_permissions_sandbox_or_env(tmp_path, capsys):
+    assert cli.main(["agent-guard", "install", "--project", str(tmp_path)]) == ExitCode.OK
+    assert cli.main(["agent-guard", "uninstall", "--project", str(tmp_path)]) == ExitCode.OK
+    capsys.readouterr()
+    left = json.loads((tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert left == {}
+
+
+def test_uninstall_without_manifest_removes_hooks_only_and_says_so(tmp_path, capsys):
+    assert cli.main(["agent-guard", "install", "--project", str(tmp_path)]) == ExitCode.OK
+    (tmp_path / ".claude" / install_mod.MANIFEST_NAME).unlink()
+    capsys.readouterr()
+    assert cli.main(["agent-guard", "uninstall", "--project", str(tmp_path)]) == ExitCode.OK
+    assert "no install manifest" in capsys.readouterr().out
+    left = json.loads((tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert "hooks" not in left
+    assert "sandbox" in left
+
+
+def test_manifest_is_protected_from_the_agent():
+    from veil.agentguard.config import DEFAULT_PROTECTED_PATTERNS
+
+    assert f".claude/{install_mod.MANIFEST_NAME}" in DEFAULT_PROTECTED_PATTERNS
