@@ -151,10 +151,12 @@ def notice_checks(project_dir: Path, project: dict[str, Any]) -> list[Check]:
         if _NOTICE_BEGIN not in text:
             missing_docs.append(name)
     if missing_docs:
+        # Optional: the SessionStart hook gives the agent the same text.
         return [
             Check(
-                "warn",
-                f"veil notice block missing in {', '.join(missing_docs)}: run install",
+                "info",
+                f"veil notice block not in {', '.join(missing_docs)} "
+                "(optional; `install --notice` writes it)",
             )
         ]
     return [Check("ok", f"veil notice blocks present ({', '.join(_NOTICE_FILES)})")]
@@ -202,6 +204,56 @@ def privacy_checks(env: dict[str, str], cleanup_days: object) -> list[Check]:
     return checks
 
 
+def _is_editable_install() -> bool:
+    from importlib import metadata
+
+    try:
+        raw = metadata.distribution("project-veil").read_text("direct_url.json")
+        info = json.loads(raw) if raw else {}
+    except (metadata.PackageNotFoundError, json.JSONDecodeError, OSError, ValueError):
+        return False
+    dir_info = info.get("dir_info") if isinstance(info, dict) else None
+    return isinstance(dir_info, dict) and dir_info.get("editable") is True
+
+
+def import_checks(project_dir: Path) -> list[Check]:
+    """The hooks run outside the sandbox, so the veil they import must not be code the agent can
+    edit: not an editable install, not a checkout inside the project."""
+    import veil
+
+    try:
+        package = Path(veil.__file__ or "").resolve()
+        inside = package.is_relative_to(project_dir.resolve())
+    except (OSError, ValueError):
+        return []
+    problems: list[str] = []
+    if inside:
+        problems.append("is imported from inside this project directory")
+    if _is_editable_install():
+        problems.append("is an editable install")
+    if problems:
+        return [
+            Check(
+                "warn",
+                f"veil {' and '.join(problems)}: the hooks run unsandboxed, so install the "
+                "guard from a separate non-editable environment (`uv tool install`)",
+            )
+        ]
+    return [Check("ok", "the hooks import veil from outside the project, not an editable install")]
+
+
+def stop_test_command_checks(project_dir: Path) -> list[Check]:
+    if load_config(project_dir).test_command is None:
+        return [Check("ok", "no test_command: the Stop hook runs no project code")]
+    return [
+        Check(
+            "warn",
+            "test_command is set: the Stop hook runs it outside the sandbox, so agent-written "
+            "code (a conftest, a test helper) runs with your full access when the agent stops",
+        )
+    ]
+
+
 def second_review_checks(project_dir: Path) -> list[Check]:
     from veil.agentguard.second import find_agy
 
@@ -229,6 +281,8 @@ def run_doctor(project_dir: Path) -> int:
     checks = (
         guard_checks(project) + notice_checks(project_dir, project) + privacy_checks(env, cleanup)
     )
+    checks += import_checks(project_dir)
+    checks += stop_test_command_checks(project_dir)
     checks += second_review_checks(project_dir)
     for check in checks:
         ui.out(f"{check.level:<4}  {check.message}")

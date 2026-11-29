@@ -39,7 +39,8 @@ def _fake_agy(tmp_path: Path, stdout: str, *, exit_code: int = 0) -> Path:
         "import json, os, sys\n"
         f"with open({str(record)!r}, 'a') as fh:\n"
         "    fh.write(json.dumps({'argv': sys.argv[1:], 'cwd': os.getcwd(),\n"
-        "                         'cwd_entries': os.listdir('.')}) + '\\n')\n"
+        "                         'cwd_entries': os.listdir('.'),\n"
+        "                         'stdin': sys.stdin.read()}) + '\\n')\n"
         f"sys.stdout.write({stdout!r})\n"
         f"sys.exit({exit_code})\n",
         encoding="utf-8",
@@ -309,9 +310,12 @@ def test_run_second_review_calls_agy_sandboxed_in_an_empty_directory(tmp_path):
     assert argv[argv.index("--model") + 1] == "gemini-4-hydrogen-high"
     assert argv[argv.index("--output-format") + 1] == "json"
     assert json.loads(argv[argv.index("--json-schema") + 1]) == second.RESPONSE_SCHEMA
-    prompt = argv[argv.index("-p") + 1]
+    # The request goes on stdin, not in argv (visible in `ps`, and limited to ~128 KiB).
+    assert argv[argv.index("-p") + 1] == second.STDIN_INSTRUCTION
+    prompt = call["stdin"]
     assert "add the flag" in prompt
     assert "+x = 1" in prompt
+    assert "+x = 1" not in " ".join(argv)
     assert call["cwd_entries"] == []
     assert Path(call["cwd"]).resolve() != tmp_path.resolve()
 
@@ -320,7 +324,7 @@ def test_send_task_false_sends_the_diff_only(tmp_path):
     agy = _fake_agy(tmp_path, _envelope([]))
     task = second.TaskContext(requests="private request text", final_message="reply")
     second.run_second_review([_diff("a.py", "x = 1")], _enabled(agy, send_task=False), task)
-    prompt = _calls(tmp_path)[0]["argv"][-1]
+    prompt = _calls(tmp_path)[0]["stdin"]
     assert "private request text" not in prompt
     assert "+x = 1" in prompt
 
@@ -397,8 +401,11 @@ def test_stop_hook_sends_agent_back_on_a_high_second_review_finding(
     assert decision["decision"] == "block"
     assert "second reviewer flagged 1 high" in decision["reason"]
     assert "add() returns a constant" in decision["reason"]
-    assert "fix add()" in _calls(tmp_path)[0]["argv"][-1]
+    assert "fix add()" in _calls(tmp_path)[0]["stdin"]
     assert len(notifications) == 1
+    # The agent gets the (cut-down) reason; the on-screen notification gets no model text.
+    assert "add() returns a constant" not in notifications[0].body
+    assert "second-review/fake-data" in notifications[0].body
 
     # Same diff, same task: not sent again.
     assert _stop(monkeypatch, payload) == ExitCode.OK
@@ -421,6 +428,7 @@ def test_stop_hook_with_block_false_only_tells_the_user(
     out = json.loads(capsys.readouterr().out)
     assert "decision" not in out
     assert "second reviewer flagged 1 high" in out["systemMessage"]
+    assert "add() returns a constant" not in out["systemMessage"]
 
 
 def test_stop_hook_reports_an_unavailable_reviewer_and_logs_it(
@@ -445,7 +453,7 @@ def test_review_cli_second_flag_adds_findings(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(repo)
     code = cli.main(["agent-guard", "review", "--base", "HEAD", "--json", "--second"])
     payload = json.loads(capsys.readouterr().out)
-    assert code == ExitCode.HIGH_FINDINGS
+    assert code == ExitCode.FINDINGS
     assert payload["second_review"]["status"] == "ok"
     assert any(f["rule_id"] == "second-review/fake-data" for f in payload["findings"])
 
@@ -520,9 +528,54 @@ def test_doctor_warns_when_hook_interpreter_or_notice_blocks_are_missing(tmp_pat
 
     install_settings(tmp_path)
     installed = json.loads((tmp_path / ".claude" / "settings.json").read_text())
+    # The notice is optional now: its absence is information, not a warning.
+    notice = doctor.notice_checks(tmp_path, installed)
+    assert [c.level for c in notice] == ["info"]
+    assert "install --notice" in notice[0].message
+    install_settings(tmp_path, notice=True)
     assert [c.level for c in doctor.notice_checks(tmp_path, installed)] == ["ok"]
     (tmp_path / "AGENTS.md").unlink()
-    notice_warns = [
-        c.message for c in doctor.notice_checks(tmp_path, installed) if c.level == "warn"
-    ]
-    assert notice_warns == ["veil notice block missing in AGENTS.md: run install"]
+    notice_info = doctor.notice_checks(tmp_path, installed)
+    assert [c.level for c in notice_info] == ["info"]
+    assert "AGENTS.md" in notice_info[0].message
+
+
+def test_review_cli_does_not_print_model_text(monkeypatch, tmp_path, capsys):
+    agy = _fake_agy(tmp_path, _envelope([_HIGH]))
+    repo = _repo_with_change(tmp_path, agy, "enabled = false\n")
+    monkeypatch.chdir(repo)
+    cli.main(["agent-guard", "review", "--base", "HEAD", "--second"])
+    out = capsys.readouterr().out
+    assert "add() returns a constant" not in out
+    assert "second-review/fake-data" in out
+
+
+def test_agy_error_text_is_replaced_by_a_fixed_phrase():
+    stdout = '{"status":"ERROR","response":"","error":"user a@b.example token abc123 rejected"}\n'
+    result = second.parse_output(stdout, "m")
+    assert result.detail == "agy reported an error"
+
+
+def test_doctor_warns_when_test_command_is_set_and_when_veil_is_editable_or_inside(tmp_path):
+    assert [c.level for c in doctor.stop_test_command_checks(tmp_path)] == ["ok"]
+    (tmp_path / ".veil-agent-guard.toml").write_text(
+        'test_command = "pytest -q"\n', encoding="utf-8"
+    )
+    (check,) = doctor.stop_test_command_checks(tmp_path)
+    assert check.level == "warn"
+    assert "outside the sandbox" in check.message
+
+    import veil
+
+    inside = doctor.import_checks(Path(veil.__file__).resolve().parents[2])
+    assert inside[0].level == "warn"
+    assert "inside this project directory" in inside[0].message
+    assert "uv tool install" in inside[0].message
+    assert doctor.import_checks(tmp_path)[0].level in {"ok", "warn"}  # warn only if editable
+
+
+def test_doctor_import_check_flags_an_editable_install(monkeypatch, tmp_path):
+    monkeypatch.setattr(doctor, "_is_editable_install", lambda: True)
+    (check,) = doctor.import_checks(tmp_path)
+    assert check.level == "warn"
+    assert "editable install" in check.message

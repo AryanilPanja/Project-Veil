@@ -26,12 +26,14 @@ from veil.agentguard.config import (
     is_protected_dir,
     is_protected_path,
     is_protected_secret_path,
+    is_test_file_only,
     load_config,
     session_state_path,
 )
 from veil.exitcodes import ExitCode
 
 _MAX_HASH_BYTES = 10_485_760
+_MIN_HASH_BYTES = 64
 _TEST_CMD_TIMEOUT = 600
 _GIT_HEAD_TIMEOUT = 5
 _GIT_BIN = shutil.which("git") or "git"
@@ -57,6 +59,10 @@ _BLOCKED_CLIP_KEYRING_CMDS = frozenset(
         "xsel",
         "secret-tool",
         "kwallet-query",
+        "keyring",
+        "busctl",
+        "dbus-send",
+        "qdbus",
     }
 )
 _BLOCKED_SECURITY_SUBCMDS = frozenset(
@@ -70,7 +76,18 @@ _BLOCKED_SECURITY_SUBCMDS = frozenset(
     }
 )
 _BLOCKED_VEIL_SUBCMDS = frozenset(
-    {"off", "toggle", "disable", "reverse", "diff", "translate", "audit", "clip", "on"}
+    {
+        "off",
+        "toggle",
+        "disable",
+        "reverse",
+        "diff",
+        "translate",
+        "audit",
+        "clip",
+        "on",
+        "install-shortcuts",
+    }
 )
 _BLOCKED_VEIL_TWO_WORD_SUBCMDS = frozenset({("persona", "edit"), ("vault", "review")})
 _DESTRUCTIVE_EXEC_VERBS = frozenset(
@@ -235,6 +252,13 @@ def evaluate_pre(payload: dict[str, Any]) -> PreDecision:
         raw_path = tool_input.get(key)
         if isinstance(raw_path, str) and raw_path.strip():
             matched = is_protected_path(raw_path, cwd, config)
+            if (
+                matched is not None
+                and tool_name in _WRITE_TOOLS
+                and is_test_file_only(raw_path, cwd, config)
+                and _is_pure_addition(tool_name, tool_input, raw_path, cwd)
+            ):
+                continue
             if matched is None:
                 matched = is_protected_dir(raw_path, cwd, config)
             if matched is not None:
@@ -244,6 +268,34 @@ def evaluate_pre(payload: dict[str, Any]) -> PreDecision:
                     target=_display_target(raw_path, cwd),
                 )
     return PreDecision(allowed=True)
+
+
+def _is_pure_addition(tool_name: str, tool_input: dict[str, Any], raw_path: str, cwd: Path) -> bool:
+    """A write to a test file that only adds: it creates the file, or each Edit's new text still
+    contains the old text. Weakening by insertion (an early `return`) is left to the Stop review."""
+    target = Path(raw_path).expanduser()
+    target = target if target.is_absolute() else cwd / target
+    try:
+        target.lstat()
+    except FileNotFoundError:
+        return tool_name in {"Write", "Edit", "MultiEdit"}
+    except OSError:
+        return False
+    if tool_name == "Edit":
+        return _edit_keeps_old_text(tool_input)
+    if tool_name == "MultiEdit":
+        edits = tool_input.get("edits")
+        return (
+            isinstance(edits, list)
+            and bool(edits)
+            and all(isinstance(e, dict) and _edit_keeps_old_text(e) for e in edits)
+        )
+    return False
+
+
+def _edit_keeps_old_text(edit: dict[str, Any]) -> bool:
+    old, new = edit.get("old_string"), edit.get("new_string")
+    return isinstance(old, str) and isinstance(new, str) and old != "" and old in new
 
 
 def _resolve_cwd(raw_cwd: object) -> Path:
@@ -1661,13 +1713,14 @@ def _compute_new_sha256(
         target = p if p.is_absolute() else (cwd / p)
         try:
             info = target.lstat()
-            if stat.S_ISREG(info.st_mode) and info.st_size <= _MAX_HASH_BYTES:
+            if stat.S_ISREG(info.st_mode) and _MIN_HASH_BYTES <= info.st_size <= _MAX_HASH_BYTES:
                 return hashlib.sha256(target.read_bytes()).hexdigest()
         except OSError:
             pass
     for key in ("content", "new_string", "new_source"):
         val = tool_input.get(key)
-        if isinstance(val, str):
+        # A short value's hash can be brute-forced, so small edits are not hashed at all.
+        if isinstance(val, str) and len(val.encode("utf-8")) >= _MIN_HASH_BYTES:
             return hashlib.sha256(val.encode("utf-8")).hexdigest()
     return None
 
@@ -1738,18 +1791,23 @@ def evaluate_stop_full(payload: dict[str, Any]) -> tuple[str | None, str | None]
         reasons.append(high_findings_summary(result.findings))
     if test_exit is not None and test_exit != 0:
         reasons.append(f"test_command failed (exit {test_exit})")
+    public_reasons = list(reasons)
 
     note: str | None = None
     if config.second_review.enabled and not stopping_again:
-        second_reason, note = _second_review(payload, session_id, diffs, config, test_exit)
+        second_reason, note, second_public = _second_review(
+            payload, session_id, diffs, config, test_exit
+        )
         if second_reason:
             reasons.append(second_reason)
+            public_reasons.append(second_public or "second reviewer flagged high findings")
 
     if not reasons:
         return None, note
 
     full_reason = "veil agent-guard: " + "; ".join(reasons)
-    send_notification(full_reason)
+    # The notification is shown on screen and kept by the OS: no model free text in it.
+    send_notification("veil agent-guard: " + "; ".join(public_reasons))
     if stopping_again:
         # Claude Code sets this when the agent is stopping again after a block. Blocking a
         # second time would loop forever on a finding the user asked for (deleting a test on
@@ -1764,8 +1822,13 @@ def _second_review(
     diffs: list[Any],
     config: GuardConfig,
     test_exit: int | None,
-) -> tuple[str | None, str | None]:
-    """Run the second-model review once per distinct diff; return (block reason, user note)."""
+) -> tuple[str | None, str | None, str | None]:
+    """Run the second-model review once per distinct diff.
+
+    Returns (reason for the agent, note for the user, value-free reason for notifications).
+    The reviewer's free text goes to the agent only, cut short; the user's terminal and
+    notifications get the category and location, never model-written text.
+    """
     from veil.agentguard.review import Severity
     from veil.agentguard.second import (
         Status,
@@ -1789,7 +1852,7 @@ def _second_review(
     ).hexdigest()
     known = isinstance(session_id, str) and bool(session_id)
     if known and _read_session_state(str(session_id)).get("second_review_digest") == digest:
-        return None, None  # this exact diff and task were already reviewed
+        return None, None, None  # this exact diff and task were already reviewed
 
     review = run_second_review(diffs, settings, task)
     if known and review.status is Status.OK:
@@ -1813,16 +1876,29 @@ def _second_review(
         )
     if review.status is Status.UNAVAILABLE:
         detail = clean_text(review.detail, 160)
-        return None, f"veil agent-guard: second review unavailable ({detail})"
+        return None, f"veil agent-guard: second review unavailable ({detail})", None
     highs = [f for f in review.findings if f.severity is Severity.HIGH]
     if not highs:
-        return None, None
-    listed = "; ".join(f"{f.path}:{f.line} {f.reason}" for f in highs[:3])
+        return None, None, None
     more = f" (+{len(highs) - 3} more)" if len(highs) > 3 else ""
-    summary = f"second reviewer flagged {len(highs)} high: {listed}{more}"
+    head = f"second reviewer flagged {len(highs)} high"
+    public = (
+        head
+        + ": "
+        + "; ".join(f"{clean_text(f.path, 80)}:{f.line} {f.rule_id}" for f in highs[:3])
+        + more
+    )
     if not settings.block:
-        return None, f"veil agent-guard: {summary}"
-    return summary, None
+        return None, f"veil agent-guard: {public}", None
+    agent = (
+        head
+        + ": "
+        + "; ".join(
+            f"{clean_text(f.path, 80)}:{f.line} {clean_text(f.reason, 160)}" for f in highs[:3]
+        )
+        + more
+    )
+    return agent, None, public
 
 
 def _update_session_state(session_id: str, fields: dict[str, Any]) -> None:

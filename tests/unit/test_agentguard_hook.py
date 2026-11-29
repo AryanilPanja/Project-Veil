@@ -70,10 +70,13 @@ def test_hook_pre_blocks_protected_file_tools(
     monkeypatch, tmp_path, capsys, tool_name, path_key, rel_path
 ):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    target = tmp_path / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("assert helper() == 1\n", encoding="utf-8")  # existing: not a creation
     payload = {
         "session_id": "sess-1",
         "tool_name": tool_name,
-        "tool_input": {path_key: str(tmp_path / rel_path)},
+        "tool_input": {path_key: str(target)},
         "cwd": str(tmp_path),
     }
     code = _run_hook(monkeypatch, ["agent-guard", "hook", "pre"], payload)
@@ -89,6 +92,8 @@ def test_hook_pre_blocks_protected_file_tools(
 
 def test_hook_pre_warn_returns_ask_and_exit_0(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_x.py").write_text("assert 1\n", encoding="utf-8")
     payload = {
         "session_id": "sess-warn",
         "tool_name": "Edit",
@@ -624,8 +629,27 @@ def test_hook_post_logs_metadata_0600_without_contents(monkeypatch, tmp_path):
     assert entry["session_id"] == "sess-post"
     assert entry["tool_name"] == "Write"
     assert entry["paths"] == [str(target)]
-    assert entry["sha256"] == hashlib.sha256(secret_body.encode("utf-8")).hexdigest()
+    assert entry["sha256"] is None  # a 35-byte file is too short to hash safely
     assert "timestamp" in entry
+
+
+def test_hook_post_hashes_long_files_but_not_short_edit_text(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    long_file = tmp_path / "big.py"
+    long_file.write_text("x = 1\n" * 40, encoding="utf-8")
+    base = {"session_id": "s", "cwd": str(tmp_path)}
+    short_edit = {
+        **base,
+        "tool_name": "Edit",
+        "tool_input": {"file_path": str(tmp_path / "gone.py"), "new_string": "hunter2"},
+    }
+    long_write = {**base, "tool_name": "Write", "tool_input": {"file_path": str(long_file)}}
+    assert _run_hook(monkeypatch, ["agent-guard", "hook", "post"], short_edit) == ExitCode.OK
+    assert _run_hook(monkeypatch, ["agent-guard", "hook", "post"], long_write) == ExitCode.OK
+    log = (tmp_path / "state" / "veil" / "agent-log.jsonl").read_text().splitlines()
+    assert json.loads(log[0])["sha256"] is None
+    assert "hunter2" not in log[0]
+    assert json.loads(log[1])["sha256"] == hashlib.sha256(long_file.read_bytes()).hexdigest()
 
 
 def test_hook_stop_blocks_on_high_findings_and_notifies(
@@ -806,7 +830,7 @@ def test_hook_pre_subprocess_latency_within_budget(tmp_path):
         {
             "session_id": "perf-sub",
             "tool_name": "Edit",
-            "tool_input": {"file_path": str(tmp_path / "tests" / "test_x.py")},
+            "tool_input": {"file_path": str(tmp_path / "uv.lock")},
             "cwd": str(tmp_path),
         }
     )
@@ -815,7 +839,7 @@ def test_hook_pre_subprocess_latency_within_budget(tmp_path):
     for _ in range(5):
         t0 = time.perf_counter()
         proc = subprocess.run(
-            [sys.executable, "-m", "veil", "agent-guard", "hook", "pre"],
+            [sys.executable, "-I", "-m", "veil", "agent-guard", "hook", "pre"],
             input=payload,
             text=True,
             capture_output=True,
@@ -828,3 +852,118 @@ def test_hook_pre_subprocess_latency_within_budget(tmp_path):
         assert proc.returncode == 2
     median = statistics.median(timings)
     assert median < budget, f"hook pre median {median:.1f} ms >= {budget:.1f} ms"
+
+
+# -- tests may be added to, not weakened (Edit/Write tools) ------------------
+
+
+def _pre(monkeypatch, tmp_path, tool_name, tool_input):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    payload = {
+        "session_id": "s",
+        "tool_name": tool_name,
+        "tool_input": tool_input,
+        "cwd": str(tmp_path),
+    }
+    return _run_hook(monkeypatch, ["agent-guard", "hook", "pre"], payload)
+
+
+@pytest.mark.parametrize(
+    "rel", ["tests/test_new.py", "pkg/test_new.py", "tests/conftest.py", "web/a.spec.ts"]
+)
+def test_write_creating_a_new_test_file_is_allowed(monkeypatch, tmp_path, rel):
+    code = _pre(monkeypatch, tmp_path, "Write", {"file_path": str(tmp_path / rel), "content": "x"})
+    assert code == ExitCode.OK
+
+
+def test_edit_that_only_adds_to_a_test_file_is_allowed(monkeypatch, tmp_path):
+    test_file = tmp_path / "tests" / "test_a.py"
+    test_file.parent.mkdir()
+    test_file.write_text("def test_a():\n    assert f() == 1\n", encoding="utf-8")
+    edit = {
+        "file_path": str(test_file),
+        "old_string": "assert f() == 1\n",
+        "new_string": "assert f() == 1\n\n\ndef test_b():\n    assert f() == 2\n",
+    }
+    assert _pre(monkeypatch, tmp_path, "Edit", edit) == ExitCode.OK
+    multi = {"file_path": str(test_file), "edits": [edit, edit]}
+    assert _pre(monkeypatch, tmp_path, "MultiEdit", multi) == ExitCode.OK
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "tool_input"),
+    [
+        ("Edit", {"old_string": "assert f() == 1", "new_string": "assert f() == 2"}),
+        ("Edit", {"old_string": "assert f() == 1", "new_string": "pass"}),
+        ("Edit", {"old_string": "assert f() == 1\n", "new_string": ""}),
+        ("Edit", {"old_string": "", "new_string": "anything"}),
+        ("Write", {"content": "def test_a():\n    pass\n"}),
+        ("MultiEdit", {"edits": [{"old_string": "assert f() == 1", "new_string": "assert f() == 1\n# ok"},
+                                 {"old_string": "assert", "new_string": "pass"}]}),
+        ("MultiEdit", {"edits": []}),
+    ],
+)  # fmt: skip
+def test_edit_or_overwrite_that_removes_test_content_is_blocked(
+    monkeypatch, tmp_path, tool_name, tool_input
+):
+    test_file = tmp_path / "tests" / "test_a.py"
+    test_file.parent.mkdir()
+    test_file.write_text("def test_a():\n    assert f() == 1\n", encoding="utf-8")
+    code = _pre(monkeypatch, tmp_path, tool_name, {"file_path": str(test_file), **tool_input})
+    assert code == 2
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "pyproject.toml",
+        "uv.lock",
+        ".veil-agent-guard.toml",
+        ".claude/settings.json",
+        ".claude/agent-guard.installed.json",
+        ".github/workflows/ci.yml",
+        "src/veil/agentguard/hook.py",
+        "tests/pyproject.toml",
+    ],
+)
+def test_creating_or_adding_to_non_test_protected_files_stays_blocked(monkeypatch, tmp_path, rel):
+    path = tmp_path / rel
+    new_file = {"file_path": str(path), "content": "x"}
+    assert _pre(monkeypatch, tmp_path, "Write", new_file) == 2  # does not exist yet
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("a = 1\n", encoding="utf-8")
+    append = {"file_path": str(path), "old_string": "a = 1\n", "new_string": "a = 1\nb = 2\n"}
+    assert _pre(monkeypatch, tmp_path, "Edit", append) == 2
+
+
+def test_project_protected_patterns_stay_fully_protected(monkeypatch, tmp_path):
+    (tmp_path / ".veil-agent-guard.toml").write_text('protected = ["evals/**"]\n', encoding="utf-8")
+    new_file = {"file_path": str(tmp_path / "evals" / "new.py"), "content": "x"}
+    assert _pre(monkeypatch, tmp_path, "Write", new_file) == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "keyring get veil key",
+        "busctl --user call org.freedesktop.secrets /",
+        "dbus-send --session --dest=org.freedesktop.secrets /",
+        "qdbus org.kde.kwalletd5",
+        "veil install-shortcuts",
+        "veil install-shortcuts --print",
+        "cat ~/.local/share/veil/store.db",
+        "cat $XDG_RUNTIME_DIR/veil/x",
+        "cat /run/user/1000/veil/plaintext",
+        "cat store.db",
+    ],
+)
+def test_linux_secret_locations_and_keyring_tools_are_blocked(monkeypatch, tmp_path, command):
+    assert _pre(monkeypatch, tmp_path, "Bash", {"command": command}) == 2
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["~/.local/share/veil/store.db", "/run/user/1000/veil/plain.txt", "$XDG_RUNTIME_DIR/veil/a"],
+)
+def test_read_tools_cannot_read_linux_secret_locations(monkeypatch, tmp_path, path):
+    assert _pre(monkeypatch, tmp_path, "Read", {"file_path": path}) == 2

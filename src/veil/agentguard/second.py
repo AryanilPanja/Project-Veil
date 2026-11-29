@@ -289,7 +289,15 @@ def find_agy(config: SecondReviewConfig) -> str | None:
     return shutil.which("agy") or _executable(Path.home() / ".local" / "bin" / "agy")
 
 
-def build_argv(agy: str, config: SecondReviewConfig, prompt: str) -> list[str]:
+# The review request itself goes to agy on stdin: as an argument it would show in `ps` and
+# /proc/*/cmdline for other local users, and past ~128 KiB it fails with E2BIG.
+STDIN_INSTRUCTION = (
+    "The code review request is on standard input. Follow it and answer only with the "
+    "requested JSON."
+)
+
+
+def build_argv(agy: str, config: SecondReviewConfig) -> list[str]:
     return [
         agy,
         "--sandbox",
@@ -305,7 +313,7 @@ def build_argv(agy: str, config: SecondReviewConfig, prompt: str) -> list[str]:
         "--json-schema",
         json.dumps(RESPONSE_SCHEMA, separators=(",", ":")),
         "-p",
-        prompt,
+        STDIN_INSTRUCTION,
     ]
 
 
@@ -373,6 +381,17 @@ def _finding(item: object, model: str) -> Finding | None:
     )
 
 
+def _error_detail(error: object) -> str:
+    """A fixed phrase for agy's error, never its text: that is free text from a remote service
+    and reaches the user's terminal and the log."""
+    text = error.lower() if isinstance(error, str) else ""
+    if "quota" in text or "rate" in text or "exhaust" in text:
+        return "agy reported a quota or rate-limit error"
+    if "auth" in text or "sign" in text or "login" in text or "credential" in text:
+        return "agy reported it is not signed in"
+    return "agy reported an error"
+
+
 def parse_output(stdout: str, model: str) -> SecondReviewResult:
     """Turn agy's `--output-format json` stdout into findings."""
     envelope = _envelope(stdout)
@@ -380,8 +399,7 @@ def parse_output(stdout: str, model: str) -> SecondReviewResult:
         return SecondReviewResult(Status.UNAVAILABLE, detail="agy printed no JSON result")
     error = envelope.get("error")
     if str(envelope.get("status", "")).upper() == "ERROR" or (isinstance(error, str) and error):
-        detail = clean_text(error or "agy reported an error")
-        return SecondReviewResult(Status.UNAVAILABLE, detail=detail)
+        return SecondReviewResult(Status.UNAVAILABLE, detail=_error_detail(error))
     body = _answer(envelope.get("response"))
     if body is None or not isinstance(body.get("findings"), list):
         return SecondReviewResult(
@@ -409,13 +427,14 @@ def run_second_review(
     if agy is None:
         return SecondReviewResult(Status.UNAVAILABLE, detail="agy (Antigravity CLI) not found")
 
-    argv = build_argv(agy, config, build_prompt(diff_text, task if config.send_task else None))
+    argv = build_argv(agy, config)
+    prompt = build_prompt(diff_text, task if config.send_task else None)
     try:
         with tempfile.TemporaryDirectory(prefix="veil-second-review-") as workdir:
-            proc = subprocess.run(  # noqa: S603 - fixed argv; the prompt is one argument
+            proc = subprocess.run(  # noqa: S603 - fixed argv; the prompt goes on stdin
                 argv,
                 cwd=workdir,
-                stdin=subprocess.DEVNULL,
+                input=prompt.encode("utf-8"),
                 capture_output=True,
                 check=False,
                 timeout=config.timeout + 30,
