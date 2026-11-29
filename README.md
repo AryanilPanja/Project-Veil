@@ -64,7 +64,7 @@ same code with small platform backends ([`docs/macos.md`](docs/macos.md)).
 | Linux, Sway, Hyprland, other Wayland | Untested [1] | Untested [3] | Planned |
 | Linux, X11 session | Untested | Not supported [4] | Planned |
 | Linux without systemd | Not supported [5] | Not supported | Not supported |
-| **macOS** | **Supported** [6] | **Supported** [6] | Planned |
+| **macOS** | Supported on macOS 27, Apple silicon [6] | Supported on macOS 27, Apple silicon [6] | Planned |
 | Windows | Not supported [7] | Not supported | Not supported |
 | WSL | Untested [8] | Not supported | Not supported |
 
@@ -78,10 +78,12 @@ it, but nobody has tried yet: reports are welcome.
 4. Would need `xclip`/`xsel` support.
 5. Veil keeps temporary plaintext only in the in-memory `/run/user/<uid>` directory; without
    it, `veil persona edit` refuses to run.
-6. Tested on macOS 27, Apple silicon. The key is in the login Keychain and `veil persona edit`
-   keeps plaintext on a RAM disk. Sanitize, restore, sanitize-then-paste (`Cmd+V`), `veil ON`
-   and a menu-bar toggle (`veil menubar`) work; the hotkeys are Shortcuts.app workflows
-   (`veil install-shortcuts --open`). See [`docs/macos.md`](docs/macos.md).
+6. Tested on real hardware by the port's contributor on macOS 27 (Apple silicon). Other macOS
+   versions and Intel Macs are untested. CI runs the macOS tests with fakes; the real Keychain,
+   pasteboard and RAM-disk tests are opt-in. Sanitize, restore, sanitize-then-paste (`Cmd+V`),
+   `veil ON` and the menu-bar toggle (`veil menubar`) work on that setup. The hotkeys are
+   Shortcuts.app workflows and need a manual import (`veil install-shortcuts --open`) plus the
+   Accessibility permission. See [`docs/macos.md`](docs/macos.md).
 7. Veil relies on Unix-only file locking and permissions.
 8. There is no desktop keyring by default; passphrase mode may work.
 

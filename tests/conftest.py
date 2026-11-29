@@ -50,7 +50,8 @@ def _no_real_desktop(monkeypatch):
     - the clipboard: the CLI's `detect()` (no arguments) fails loudly unless a test installs
       the in-memory board (the `board` fixtures); calls with an explicit env/which (the tests
       of detect itself) still run the real logic;
-    - systemctl / systemd-run: `killswitch._run` fails unless a test injects `run=`.
+    - systemctl / systemd-run: `killswitch._run` fails unless a test injects `run=`;
+    - `launchctl print`: `killswitch._capture` fails unless a test injects `capture=`.
     """
     from veil import killswitch
     from veil.clip import io as clipio
@@ -70,11 +71,15 @@ def _no_real_desktop(monkeypatch):
     def forbidden_run(argv):
         raise AssertionError("a test tried to run systemctl/systemd-run")
 
+    def forbidden_capture(argv):
+        raise AssertionError("a test tried to run launchctl print")
+
     def forbidden_menubar(*_a, **_k):
         raise AssertionError("a test tried to start the real macOS menu-bar app")
 
     monkeypatch.setattr(clipio, "detect", guarded_detect)
     monkeypatch.setattr(killswitch, "_run", forbidden_run)
+    monkeypatch.setattr(killswitch, "_capture", forbidden_capture)
     monkeypatch.setattr(menubar, "run", forbidden_menubar)
 
 
