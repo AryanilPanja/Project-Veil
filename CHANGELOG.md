@@ -22,9 +22,15 @@ Changes in the veil-macos fork of Project Veil by Aryanil Panja.
 - `veil audit --format json`: machine-readable value-free JSON findings (`line`, `column`, `path`, `kind`).
 - `SECURITY.md`, `CONTRIBUTING.md`, `docs/release.md`.
 - An ASCII banner for interactive `veil` and `veil --help`.
-- Images on the clipboard lose their metadata (EXIF, GPS, XMP, PNG text chunks, data after the
-  image end); TIFF, HEIC and GIF on macOS are converted to PNG first.
-- Copies offered only as HTML or RTF are converted to plain text and sanitized.
+- PNG and JPEG images on the clipboard lose their metadata (EXIF, GPS, XMP, PNG text chunks,
+  data after the image end, JFIF thumbnails); TIFF, HEIC, GIF, WebP and BMP on macOS are
+  converted to PNG first. When other formats are offered beside the image, only the cleaned
+  image is written back. On Linux a GIF, WebP or BMP offered alone is left unchanged.
+- Images over 100 megapixels (or 32768 pixels on a side) are refused before ImageIO decodes them
+  on macOS. A PNG with an unknown critical chunk is refused. An RTF numeric parameter longer
+  than 10 characters is refused.
+- Copies offered only as HTML or RTF are converted to plain text and sanitized. Soft hyphens
+  and zero-width characters are removed during the conversion.
 
 ### Changed
 
