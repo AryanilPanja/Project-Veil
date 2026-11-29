@@ -42,6 +42,12 @@ _CORE_FOUNDATION = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoun
 _IMAGE_IO = "/System/Library/Frameworks/ImageIO.framework/ImageIO"
 _NSUTF8_STRING_ENCODING = 4
 _CF_UTF8 = 0x08000100
+_CF_NUMBER_SINT64 = 4
+_CF_NUMBER_SINT32 = 3
+# Decoded size limits, checked from the header before ImageIO allocates the bitmap: a few
+# bytes can declare billions of pixels, and a watcher killed for memory never fails closed.
+MAX_IMAGE_PIXELS = 100_000_000
+MAX_IMAGE_SIDE = 32768
 
 CONCEALED = "org.nspasteboard.ConcealedType"
 TRANSIENT = "org.nspasteboard.TransientType"
@@ -148,12 +154,20 @@ def _imageio() -> tuple[ctypes.CDLL, ctypes.CDLL]:
         cf.CFStringCreateWithCString.restype = _ptr
         cf.CFDictionaryCreate.argtypes = (_ptr, _ptr, _ptr, ctypes.c_long, _ptr, _ptr)
         cf.CFDictionaryCreate.restype = _ptr
+        cf.CFDictionaryGetValue.argtypes = (_ptr, _ptr)
+        cf.CFDictionaryGetValue.restype = _ptr
+        cf.CFNumberGetValue.argtypes = (_ptr, ctypes.c_long, _ptr)
+        cf.CFNumberGetValue.restype = ctypes.c_bool
+        cf.CFNumberCreate.argtypes = (_ptr, ctypes.c_long, _ptr)
+        cf.CFNumberCreate.restype = _ptr
         cf.CFRelease.argtypes = (_ptr,)
         cf.CFRelease.restype = None
         iio.CGImageSourceCreateWithData.argtypes = (_ptr, _ptr)
         iio.CGImageSourceCreateWithData.restype = _ptr
         iio.CGImageSourceCreateImageAtIndex.argtypes = (_ptr, ctypes.c_ulong, _ptr)
         iio.CGImageSourceCreateImageAtIndex.restype = _ptr
+        iio.CGImageSourceCopyPropertiesAtIndex.argtypes = (_ptr, ctypes.c_ulong, _ptr)
+        iio.CGImageSourceCopyPropertiesAtIndex.restype = _ptr
         iio.CGImageSourceCreateThumbnailAtIndex.argtypes = (_ptr, ctypes.c_ulong, _ptr)
         iio.CGImageSourceCreateThumbnailAtIndex.restype = _ptr
         iio.CGImageDestinationCreateWithData.argtypes = (_ptr, _ptr, ctypes.c_ulong, _ptr)
@@ -167,22 +181,62 @@ def _imageio() -> tuple[ctypes.CDLL, ctypes.CDLL]:
     return cf, iio
 
 
-def _thumbnail_options(cf: Any, iio: Any) -> Any:
-    """Options dict instructing ImageIO to decode full pixels with EXIF orientation applied."""
+def _thumbnail_options(cf: Any, iio: Any) -> tuple[Any, Any]:
+    """Options dict for ImageIO: full pixels, EXIF orientation applied, longest side capped.
+
+    Returns (dict, number) so the caller can release both; (None, None) when unavailable."""
     create_dict = getattr(cf, "CFDictionaryCreate", None)
     if create_dict is None or not hasattr(iio, "CGImageSourceCreateThumbnailAtIndex"):
-        return None
+        return None, None
     try:
         true_val = _ptr.in_dll(cf, "kCFBooleanTrue").value
         always_key = _ptr.in_dll(iio, "kCGImageSourceCreateThumbnailFromImageAlways").value
         transform_key = _ptr.in_dll(iio, "kCGImageSourceCreateThumbnailWithTransform").value
+        max_key = _ptr.in_dll(iio, "kCGImageSourceThumbnailMaxPixelSize").value
         key_cb = ctypes.addressof(_ptr.in_dll(cf, "kCFTypeDictionaryKeyCallBacks"))
         val_cb = ctypes.addressof(_ptr.in_dll(cf, "kCFTypeDictionaryValueCallBacks"))
     except (ValueError, AttributeError, TypeError):
-        return None
-    keys = (_ptr * 2)(always_key, transform_key)
-    vals = (_ptr * 2)(true_val, true_val)
-    return create_dict(None, ctypes.cast(keys, _ptr), ctypes.cast(vals, _ptr), 2, key_cb, val_cb)
+        return None, None
+    side = ctypes.c_int32(MAX_IMAGE_SIDE)
+    number = cf.CFNumberCreate(None, _CF_NUMBER_SINT32, ctypes.byref(side))
+    if not number:
+        return None, None
+    keys = (_ptr * 3)(always_key, transform_key, max_key)
+    vals = (_ptr * 3)(true_val, true_val, number)
+    opts = create_dict(None, ctypes.cast(keys, _ptr), ctypes.cast(vals, _ptr), 3, key_cb, val_cb)
+    return opts, number
+
+
+def _pixel_size(cf: Any, iio: Any, src: Any) -> tuple[int, int]:
+    """Width and height from the header (no decoding). Unreadable counts as malformed."""
+    props = None
+    try:
+        props = iio.CGImageSourceCopyPropertiesAtIndex(src, 0, None)
+        if not props:
+            raise ImageError("malformed or unsupported image")
+        sizes = []
+        for name in ("kCGImagePropertyPixelWidth", "kCGImagePropertyPixelHeight"):
+            key = _ptr.in_dll(iio, name).value
+            number = cf.CFDictionaryGetValue(props, key)
+            value = ctypes.c_int64()
+            if not number or not cf.CFNumberGetValue(
+                number, _CF_NUMBER_SINT64, ctypes.byref(value)
+            ):
+                raise ImageError("malformed or unsupported image")
+            sizes.append(value.value)
+        return sizes[0], sizes[1]
+    except (ValueError, AttributeError, TypeError):
+        raise ImageError("malformed or unsupported image") from None
+    finally:
+        if props:
+            cf.CFRelease(props)
+
+
+def _check_pixels(width: int, height: int) -> None:
+    if width <= 0 or height <= 0:
+        raise ImageError("malformed or unsupported image")
+    if width > MAX_IMAGE_SIDE or height > MAX_IMAGE_SIDE or width * height > MAX_IMAGE_PIXELS:
+        raise ImageError("the clipboard image has too many pixels")
 
 
 def _convert_to_png(raw: bytes, *, limit: int = MAX_IMAGE_BYTES) -> bytes:
@@ -192,7 +246,7 @@ def _convert_to_png(raw: bytes, *, limit: int = MAX_IMAGE_BYTES) -> bytes:
     if len(raw) > limit:
         raise ImageError(f"the clipboard image is larger than {limit} bytes")
     cf, iio = _imageio()
-    src_data = src = opts = image = dst_data = uti = dst = None
+    src_data = src = opts = max_side = image = dst_data = uti = dst = None
     try:
         src_data = cf.CFDataCreate(None, raw, len(raw))
         if not src_data:
@@ -200,7 +254,8 @@ def _convert_to_png(raw: bytes, *, limit: int = MAX_IMAGE_BYTES) -> bytes:
         src = iio.CGImageSourceCreateWithData(src_data, None)
         if not src:
             raise ImageError("malformed or unsupported image")
-        opts = _thumbnail_options(cf, iio)
+        _check_pixels(*_pixel_size(cf, iio, src))
+        opts, max_side = _thumbnail_options(cf, iio)
         if opts:
             image = iio.CGImageSourceCreateThumbnailAtIndex(src, 0, opts)
         if not image:
@@ -227,7 +282,7 @@ def _convert_to_png(raw: bytes, *, limit: int = MAX_IMAGE_BYTES) -> bytes:
             raise ImageError("could not read converted PNG")
         return ctypes.string_at(ptr, length)
     finally:
-        for obj in (dst, uti, dst_data, image, opts, src, src_data):
+        for obj in (dst, uti, dst_data, image, opts, max_side, src, src_data):
             if obj:
                 cf.CFRelease(obj)
 

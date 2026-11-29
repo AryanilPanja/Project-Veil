@@ -190,9 +190,65 @@ class TestImageIOAndErrors:
                 return False
 
         monkeypatch.setattr(pasteboard, "_imageio", lambda: (FakeCF, FakeIIO))
+        monkeypatch.setattr(pasteboard, "_pixel_size", lambda *_a: (2, 2))
         with pytest.raises(ImageError, match="encode image as PNG"):
             pasteboard._convert_to_png(b"fake-tiff-bytes")
         assert set(released) == {101, 102, 103, 201, 202, 203}
+
+    @pytest.mark.parametrize(
+        ("size", "ok"),
+        [
+            ((10000, 10000), True),  # exactly the pixel limit
+            ((10001, 10000), False),
+            ((50000, 50000), False),
+            ((40000, 1), False),  # over the side limit
+            ((0, 5), False),
+        ],
+    )
+    def test_pixel_limit_is_checked_before_decoding(self, monkeypatch, size, ok):
+        decoded: list[bool] = []
+
+        class FakeCF:
+            CFDataCreate = staticmethod(lambda *_a: 101)
+            CFRelease = staticmethod(lambda _o: None)
+
+        class FakeIIO:
+            CGImageSourceCreateWithData = staticmethod(lambda *_a: 201)
+
+            @staticmethod
+            def CGImageSourceCreateImageAtIndex(*_a):
+                decoded.append(True)
+                return None
+
+        monkeypatch.setattr(pasteboard, "MAX_IMAGE_PIXELS", 100_000_000)
+        monkeypatch.setattr(pasteboard, "_imageio", lambda: (FakeCF, FakeIIO))
+        monkeypatch.setattr(pasteboard, "_pixel_size", lambda *_a: size)
+        monkeypatch.setattr(pasteboard, "_thumbnail_options", lambda *_a: (None, None))
+        with pytest.raises(ImageError) as info:
+            pasteboard._convert_to_png(b"x")
+        # the in-limit case reaches the decoder (which this fake refuses); the others never do
+        assert bool(decoded) is ok
+        assert ("too many pixels" in str(info.value)) is (not ok and size[0] > 0)
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="ImageIO is macOS only")
+    def test_real_imageio_reads_the_size_from_the_header(self):
+        cf, iio = pasteboard._imageio()
+        raw = _oriented_tiff_2x1()
+        data = cf.CFDataCreate(None, raw, len(raw))
+        src = iio.CGImageSourceCreateWithData(data, None)
+        assert pasteboard._pixel_size(cf, iio, src) == (2, 1)
+        cf.CFRelease(src)
+        cf.CFRelease(data)
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="ImageIO is macOS only")
+    def test_real_imageio_refuses_a_header_claiming_huge_dimensions(self):
+        # Current ImageIO already rejects a truncated file that declares 50000x50000; either
+        # way no bitmap is allocated and the copy fails closed.
+        header = bytearray(_oriented_tiff_2x1())
+        header[18:22] = struct.pack("<I", 50000)  # ImageWidth
+        header[30:34] = struct.pack("<I", 50000)  # ImageLength
+        with pytest.raises(ImageError):
+            pasteboard._convert_to_png(bytes(header))
 
     @pytest.mark.skipif(sys.platform != "darwin", reason="ImageIO is macOS only")
     def test_real_imageio_converts_bmp_to_png_and_strips_clean(self):
