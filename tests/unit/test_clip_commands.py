@@ -160,6 +160,61 @@ class TestSanitize:
         assert outcome.changed
         assert board.image_writes == [(clean_png, ImageFormat.PNG)]
 
+    @pytest.mark.parametrize(
+        "other",
+        [
+            ("image/jpeg", lambda: build_jpeg(jpeg_seg(0xE1, build_exif(gps=True)))[0]),
+            ("text/html", lambda: b'<img src="x.png" alt="Jane Doe">'),
+        ],
+        ids=["jpeg-with-exif", "html-with-alt"],
+    )
+    def test_clean_png_beside_other_types_drops_them(self, other):
+        mime, make = other
+        png, _ = build_png()
+        board = FakeBoard({"image/png": png, mime: make()})
+        outcome = commands.sanitize(board, Loader(error=AssertionError("must not load")))
+        assert outcome == Outcome(Action.SANITIZE, image_removed=0)
+        assert board.image_writes == [(png, ImageFormat.PNG)]
+        assert board.types() == ["image/png"]
+
+    @pytest.mark.parametrize("other", ["public.jpeg", "public.html"])
+    def test_macos_clean_png_beside_other_types_drops_them(self, other, monkeypatch):
+        from contextlib import nullcontext
+
+        from veil.clip import pasteboard
+
+        png, _ = build_png()
+        data = {"public.png": png, other: b"x"}
+        monkeypatch.setattr(pasteboard, "_pool", nullcontext)
+        monkeypatch.setattr(pasteboard, "_pasteboard", lambda: 1)
+        monkeypatch.setattr(pasteboard, "_types", lambda board: list(data))
+        monkeypatch.setattr(pasteboard, "_written_by_veil", lambda board: False)
+        monkeypatch.setattr(pasteboard, "_read_data", lambda b, uti, **kw: data[uti])
+        content = pasteboard.PasteboardClipboard().read()
+        assert content.image_only is False
+
+        class Board(FakeBoard):
+            def read(self, selection: Selection = Selection.CLIPBOARD) -> ClipContent:
+                return content
+
+        board = Board({"image/png": png})
+        outcome = commands.sanitize(board, Loader(error=AssertionError("must not load")))
+        assert outcome == Outcome(Action.SANITIZE, image_removed=0)
+        assert board.image_writes == [(png, ImageFormat.PNG)]
+
+    def test_macos_lone_png_is_image_only(self, monkeypatch):
+        from contextlib import nullcontext
+
+        from veil.clip import pasteboard
+
+        png, _ = build_png()
+        monkeypatch.setattr(pasteboard, "_pool", nullcontext)
+        monkeypatch.setattr(pasteboard, "_pasteboard", lambda: 1)
+        monkeypatch.setattr(pasteboard, "_types", lambda board: ["public.png", pasteboard.SOURCE])
+        monkeypatch.setattr(pasteboard, "_written_by_veil", lambda board: False)
+        monkeypatch.setattr(pasteboard, "_read_data", lambda b, uti, **kw: png)
+        assert pasteboard.PasteboardClipboard().read().image_only is True
+
     def test_malformed_image_raises_without_writing(self):
         board = FakeBoard({"image/png": b"not-a-valid-png"})
         with pytest.raises(ImageError):

@@ -14,6 +14,7 @@ from veil.clip.io import (
     Selection,
     classify,
     image_mime,
+    only_type,
     pick_image,
     pick_rich,
     plain_only,
@@ -70,6 +71,7 @@ class FakeBoard:
                 type_count=len(offer),
                 image=offer[img_type],
                 image_format=IMAGE_MIME_TYPES[img_type.lower()],
+                image_only=only_type(types, img_type),
             )
         if kind is Kind.RICH_ONLY:
             rich = pick_rich(types)

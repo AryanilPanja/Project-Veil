@@ -450,6 +450,7 @@ class PasteboardClipboard:
                         type_count=mapped.total,
                         image=raw,
                         image_format=IMAGE_MIME_TYPES[img_mime],
+                        image_only=set(mapped.names) == {img_mime},
                     )
                 png = _convert_to_png(raw, limit=self._image_limit)
                 return ClipContent(

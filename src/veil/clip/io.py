@@ -84,6 +84,7 @@ class ClipContent:
     image: bytes | None = None  # only for IMAGE when readable by the backend
     image_format: ImageFormat | None = None
     image_converted: bool = False  # True when transcoded (e.g. TIFF/HEIC/GIF -> PNG on macOS)
+    image_only: bool = False  # the image is the only content type offered (no other formats)
 
     def __repr__(self) -> str:  # never the text or image bytes
         size = "None" if self.text is None else f"<{len(self.text)} chars>"
@@ -212,6 +213,7 @@ class WaylandClipboard:
                 type_count=len(types),
                 image=raw,
                 image_format=IMAGE_MIME_TYPES[_norm(img_type)],
+                image_only=only_type(types, img_type),
             )
 
         if kind is Kind.RICH_ONLY:
@@ -346,6 +348,12 @@ def plain_only(types) -> bool:
     """Only plain-text (and descriptive) types: what veil itself writes."""
     offered = [_norm(t) for t in types if t.strip()]
     return bool(offered) and all(t in PLAIN_TYPES or _is_meta(t) for t in offered)
+
+
+def only_type(types: Sequence[str], chosen: str) -> bool:
+    """True when `chosen` is the only content type offered (descriptive types aside)."""
+    wanted = _norm(chosen)
+    return all(_norm(t) == wanted or _is_meta(_norm(t)) for t in types if t.strip())
 
 
 def _norm(mime: str) -> str:

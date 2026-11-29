@@ -173,7 +173,9 @@ def _forward(
             return Outcome(action, Skip.OWN)
         result = imagemeta.strip(image, fmt)
         STAGES.mark("strip")
-        if result.removed == 0 and not content.image_converted:
+        # Other offered types (JPEG/HEIC with EXIF, HTML with an <img>) stay on the clipboard
+        # unless the image is rewritten, so skip only when the image is all there is.
+        if result.removed == 0 and not content.image_converted and content.image_only:
             return Outcome(action, Skip.NO_METADATA)
         board.write_image(result.data, fmt)
         STAGES.mark("write")
