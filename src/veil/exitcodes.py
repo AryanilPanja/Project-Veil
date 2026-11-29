@@ -17,3 +17,7 @@ class ExitCode(IntEnum):
     CLIPBOARD = 10  # no clipboard tool / display, or the tool failed or timed out
     INTERNAL = 70  # unexpected exception (class name only is shown)
     INTERRUPTED = 130  # SIGINT
+
+    # Alias for agent-guard (same numeric code; existing ADR-0027 codes unchanged). High findings
+    # from `veil agent-guard review` use FINDINGS.
+    HOOK_BLOCK = 2  # `veil agent-guard hook pre`: blocked tool call
