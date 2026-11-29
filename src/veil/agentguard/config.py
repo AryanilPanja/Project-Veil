@@ -32,6 +32,7 @@ DEFAULT_PROTECTED_PATTERNS: tuple[str, ...] = (
     "uv.lock",
     "pyproject.toml",
     ".claude/settings*.json",
+    ".claude/agent-guard.installed.json",
     "contrib/agent-guard/**",
     "src/veil/agentguard/**",
     ".pre-commit-config.yaml",
@@ -41,6 +42,19 @@ DEFAULT_PROTECTED_PATTERNS: tuple[str, ...] = (
     "**/persona.yaml",
     "**/*.age",
     "**/matrix-slots.txt",
+    "**/store.db",
+)
+
+# The part of DEFAULT_PROTECTED_PATTERNS that is test code. The Edit and Write tools may add to
+# these files (create one, or an edit whose new text contains the old text); every other
+# change to them, and every change to any other protected path, is blocked.
+ADDITION_OK_PATTERNS: tuple[str, ...] = (
+    "tests/**",
+    "**/tests/**",
+    "test_*.py",
+    "*_test.py",
+    "*.spec.*",
+    "conftest.py",
 )
 
 PROTECTED_DIR_PREFIXES: tuple[str, ...] = (
@@ -58,15 +72,20 @@ _SECRET_BASENAME_PATTERNS: tuple[str, ...] = (
     "**/persona.yaml",
     "**/*.age",
     "**/matrix-slots.txt",
+    "**/store.db",
 )
 
 _SECRET_HOME_REL_DIRS: tuple[str, ...] = (
     ".config/veil",
+    ".local/share/veil",
     "Library/Application Support/veil",
     "Library/Keychains",
     ".ssh",
     ".gnupg",
 )
+
+# The only place plaintext lives on Linux (paths.runtime_dir()); the uid is not known here.
+_RUNTIME_DIR_GLOB = "/run/user/*/veil"
 
 _GUARD_HOME_REL_DIRS: tuple[str, ...] = (
     "Library/Logs/veil",
@@ -346,9 +365,10 @@ def is_protected_secret_path(raw_path: str, cwd: Path) -> str | None:
     if not cleaned:
         return None
     norm_raw = _lexical_norm(cleaned)
-    for prefix in ("$XDG_CONFIG_HOME/veil", "${XDG_CONFIG_HOME}/veil"):
-        if _matches_dir_or_child(norm_raw, prefix):
-            return "$XDG_CONFIG_HOME/veil/**"
+    for env_name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"):
+        for prefix in (f"${env_name}/veil", f"${{{env_name}}}/veil"):
+            if _matches_dir_or_child(norm_raw, prefix):
+                return f"${env_name}/veil/**"
     for rel_dir in _SECRET_HOME_REL_DIRS:
         for prefix in (f"~/{rel_dir}", f"$HOME/{rel_dir}", f"${{HOME}}/{rel_dir}"):
             if _matches_dir_or_child(norm_raw, prefix):
@@ -364,15 +384,20 @@ def is_protected_secret_path(raw_path: str, cwd: Path) -> str | None:
     for rel_dir in _SECRET_HOME_REL_DIRS:
         for base in _dir_bases_for_rel(rel_dir):
             abs_dirs.append((base, f"~/{rel_dir}/**"))
-    xdg_cfg = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    if xdg_cfg and Path(xdg_cfg).is_absolute():
-        for base in (Path(xdg_cfg) / "veil", Path(xdg_cfg).resolve() / "veil"):
-            abs_dirs.append((base.as_posix(), "$XDG_CONFIG_HOME/veil/**"))
+    for env_name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"):
+        env_dir = os.environ.get(env_name, "").strip()
+        if env_dir and Path(env_dir).is_absolute():
+            for base in (Path(env_dir) / "veil", Path(env_dir).resolve() / "veil"):
+                abs_dirs.append((base.as_posix(), f"${env_name}/veil/**"))
 
     for cand in _abs_path_candidates(cleaned, cwd):
         for base, label in abs_dirs:
             if _matches_dir_or_child(cand, base):
                 return label
+        if PurePosixPath(cand).full_match(_RUNTIME_DIR_GLOB) or PurePosixPath(cand).full_match(
+            _RUNTIME_DIR_GLOB + "/**"
+        ):
+            return "/run/user/*/veil/**"
     return None
 
 
@@ -431,6 +456,26 @@ def is_protected_path(raw_path: str, cwd: Path, config: GuardConfig) -> str | No
         if matched is not None:
             return matched
     return None
+
+
+def is_test_file_only(raw_path: str, cwd: Path, config: GuardConfig) -> bool:
+    """True if every protection on `raw_path` is a test-file pattern (additions are allowed).
+
+    False for the guard's own files, pyproject.toml, uv.lock, workflows, secrets and anything
+    the project config protects itself.
+    """
+    if is_protected_secret_path(raw_path, cwd) is not None:
+        return False
+    if _is_protected_guard_home_or_state(raw_path, cwd) is not None:
+        return False
+    candidates = candidate_rel_paths(raw_path, cwd)
+    if not candidates:
+        return False
+    for cand in candidates:
+        for pat in config.all_protected:
+            if matches_pattern(cand, pat) and pat not in ADDITION_OK_PATTERNS:
+                return False
+    return True
 
 
 def is_protected_dir(raw_path: str, cwd: Path, config: GuardConfig) -> str | None:
