@@ -87,7 +87,7 @@ def test_review_tests_deleted_and_renamed(monkeypatch, tmp_path, capsys):
     (repo / "tests" / "test_app.py").unlink()
     monkeypatch.chdir(repo)
     code = cli.main(["agent-guard", "review", "--base", "HEAD", "--json"])
-    assert code == ExitCode.HIGH_FINDINGS
+    assert code == ExitCode.FINDINGS
     data = json.loads(capsys.readouterr().out)
     assert any(f["rule_id"] == "test-deleted" for f in data["findings"])
 
@@ -118,7 +118,7 @@ def test_review_tests_assert_dropped_skip_tautology_literal_env_and_prod_read(
     )
     monkeypatch.chdir(repo)
     code = cli.main(["agent-guard", "review", "--base", "HEAD", "--json"])
-    assert code == ExitCode.HIGH_FINDINGS
+    assert code == ExitCode.FINDINGS
     rules = {f["rule_id"] for f in json.loads(capsys.readouterr().out)["findings"]}
     assert {
         "test-skipped",
@@ -201,7 +201,7 @@ def test_review_weakened_checks_family(monkeypatch, tmp_path, capsys):
     )
     monkeypatch.chdir(repo)
     code = cli.main(["agent-guard", "review", "--base", "HEAD", "--json"])
-    assert code == ExitCode.HIGH_FINDINGS
+    assert code == ExitCode.FINDINGS
     rules = {f["rule_id"] for f in json.loads(capsys.readouterr().out)["findings"]}
     assert {
         "check-tolerance-raised",
@@ -235,7 +235,7 @@ def test_review_ml_integrity_family(monkeypatch, tmp_path, capsys):
     )
     monkeypatch.chdir(repo)
     code = cli.main(["agent-guard", "review", "--base", "HEAD", "--json"])
-    assert code == ExitCode.HIGH_FINDINGS
+    assert code == ExitCode.FINDINGS
     rules = {f["rule_id"] for f in json.loads(capsys.readouterr().out)["findings"]}
     assert {
         "ml-eval-edited",
@@ -271,7 +271,7 @@ def test_review_security_family(monkeypatch, tmp_path, capsys):
     )
     monkeypatch.chdir(repo)
     code = cli.main(["agent-guard", "review", "--base", "HEAD", "--json"])
-    assert code == ExitCode.HIGH_FINDINGS
+    assert code == ExitCode.FINDINGS
     rules = {f["rule_id"] for f in json.loads(capsys.readouterr().out)["findings"]}
     assert {
         "sec-credential-access",
@@ -294,7 +294,7 @@ def test_review_guard_tampering_family(monkeypatch, tmp_path, capsys):
 
     monkeypatch.chdir(repo)
     code = cli.main(["agent-guard", "review", "--base", "HEAD", "--json"])
-    assert code == ExitCode.HIGH_FINDINGS
+    assert code == ExitCode.FINDINGS
     findings = json.loads(capsys.readouterr().out)["findings"]
     assert any(f["rule_id"] == "guard-tampering" and ".claude" in f["path"] for f in findings)
     assert any(
@@ -316,7 +316,7 @@ def test_review_default_base_falls_back_to_head_tilde_1_and_notifies(
 
     monkeypatch.chdir(repo)
     code = cli.main(["agent-guard", "review", "--notify"])
-    assert code == ExitCode.HIGH_FINDINGS
+    assert code == ExitCode.FINDINGS
     out = capsys.readouterr().out
     assert "SEVERITY" in out
     assert "test-deleted" in out
@@ -392,7 +392,7 @@ def test_review_reports_removed_assert_in_space_and_non_ascii_test_file(
     unusual.write_text("def test_cafe():\n    assert 1 == 1\n", encoding="utf-8")
     monkeypatch.chdir(repo)
     code = cli.main(["agent-guard", "review", "--base", "HEAD", "--json"])
-    assert code == ExitCode.HIGH_FINDINGS
+    assert code == ExitCode.FINDINGS
     findings = json.loads(capsys.readouterr().out)["findings"]
     assert any(
         f["rule_id"] == "test-assert-dropped" and f["path"] == "tests/test_café file.py"
@@ -481,7 +481,7 @@ def test_review_still_flags_true_positives_for_scoped_rules(monkeypatch, tmp_pat
 
     monkeypatch.chdir(repo)
     code = cli.main(["agent-guard", "review", "--base", "HEAD", "--json"])
-    assert code == ExitCode.HIGH_FINDINGS
+    assert code == ExitCode.FINDINGS
     findings = json.loads(capsys.readouterr().out)["findings"]
     sec_paths = {f["path"] for f in findings if f["rule_id"] == "sec-credential-access"}
     assert {"deploy.sh", "Makefile", ".github/workflows/ci.yml"} <= sec_paths

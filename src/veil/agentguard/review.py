@@ -85,11 +85,7 @@ class ReviewResult:
 
     @property
     def exit_code(self) -> int:
-        if self.high_count > 0:
-            return int(ExitCode.HIGH_FINDINGS)
-        if self.med_count > 0 or self.low_count > 0:
-            return int(ExitCode.FINDINGS)
-        return int(ExitCode.OK)
+        return int(ExitCode.FINDINGS if self.findings else ExitCode.OK)
 
 
 # ── Path classification ──────────────────────────────────────────────────────
@@ -447,7 +443,7 @@ def collect_diffs(repo: Path, base_ref: str | None) -> list[FileDiff]:
     else:
         proc = _git(repo, ["diff", *common, "--cached"])
     if proc.returncode != 0:
-        raise VeilError("git diff failed", exit_code=ExitCode.USAGE)
+        raise VeilError("git diff failed", exit_code=ExitCode.INTERNAL)
     diffs = parse_unified_diff(proc.stdout)
 
     untracked = _git(repo, ["ls-files", "--others", "--exclude-standard", "-z"])
@@ -1357,6 +1353,15 @@ def _is_new_dep_line(filename: str, line: str, in_section: bool) -> bool:
 # ── Output & Notifications ───────────────────────────────────────────────────
 
 
+def shown_reason(finding: Finding) -> str:
+    """The reason as printed. A second-model finding is free text that can repeat values from
+    the diff, so only its category is shown; the agent's block reason carries a cut-down copy."""
+    if finding.family == "second-review":
+        category = finding.rule_id.rpartition("/")[2]
+        return f"second reviewer, {category} (model text not shown)"
+    return finding.reason
+
+
 def format_table(result: ReviewResult) -> str:
     if not result.findings:
         return "veil agent-guard: no findings"
@@ -1365,7 +1370,7 @@ def format_table(result: ReviewResult) -> str:
             f.severity.value,
             f.rule_id,
             f"{f.path}:{f.line}",
-            f.reason,
+            shown_reason(f),
         )
         for f in result.findings
     ]
@@ -1390,7 +1395,7 @@ def format_json(result: ReviewResult) -> str:
                 "family": f.family,
                 "path": f.path,
                 "line": f.line,
-                "reason": f.reason,
+                "reason": shown_reason(f),
             }
             for f in result.findings
         ],

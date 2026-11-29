@@ -18,6 +18,6 @@ class ExitCode(IntEnum):
     INTERNAL = 70  # unexpected exception (class name only is shown)
     INTERRUPTED = 130  # SIGINT
 
-    # Aliases for agent-guard (same numeric codes; existing ADR-0027 codes unchanged)
+    # Alias for agent-guard (same numeric code; existing ADR-0027 codes unchanged). High findings
+    # from `veil agent-guard review` use FINDINGS.
     HOOK_BLOCK = 2  # `veil agent-guard hook pre`: blocked tool call
-    HIGH_FINDINGS = 3  # `veil agent-guard review`: high-severity findings
