@@ -45,6 +45,10 @@ class TestHtmlToText:
         html = "<p>Jane&nbsp;Doe</p>".encode("utf-16")
         assert html_to_text(html) == "Jane\xa0Doe"
 
+    def test_soft_hyphens_and_zero_width_characters_are_removed(self):
+        html = "<p>Ja&shy;ne D\u200boe&#8203; \u200c\u200d\u2060\ufeffSm&shy;ith</p>".encode()
+        assert html_to_text(html) == "Jane Doe Smith"
+
     def test_invalid_utf8_raises_clipboard_error_without_leaking_text(self):
         with pytest.raises(ClipboardError, match="not valid UTF-8") as caught:
             html_to_text(b"<p>Jane \xff Doe</p>")
@@ -111,6 +115,9 @@ class TestRtfToText:
             b"{\\rtf1 \\ansicpg999999}",
             b"{\\rtf1 \\uc-1}",
             b"{\\rtf1 \\u}",
+            b"{\\rtf1 \\u" + b"1" * 5000 + b" x}",
+            b"{\\rtf1 \\u-" + b"1" * 5000 + b" x}",
+            b"{\\rtf1 \\uc\xb2 x}",
             b"{\\rtf1 \\u-10179? abc}",  # unpaired high surrogate
             b"{\\rtf1 \\u-8704?}",  # unpaired low surrogate
             b"{" * 300 + b"\\rtf1 deep" + b"}" * 300,

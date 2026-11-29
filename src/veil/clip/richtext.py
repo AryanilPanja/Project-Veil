@@ -24,6 +24,10 @@ _HTML_BLOCK_TAGS = frozenset({
 })  # fmt: skip
 _HTML_CELL_TAGS = frozenset({"td", "th"})
 
+# Soft hyphen and zero-width characters split a name ("Ja&shy;ne") without changing how it reads.
+_INVISIBLE = {c: None for c in (0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF)}
+_ASCII_DIGITS = frozenset("0123456789")
+_MAX_PARAM_CHARS = 10  # RTF parameters are 16/32-bit; the sign counts
 _RTF_SKIP_DESTINATIONS = frozenset({
     "fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "datafield", "fldinst",
     "header", "footer", "headerl", "headerr", "headerf", "footerl", "footerr", "footerf",
@@ -152,6 +156,7 @@ class _HTMLTextExtractor(HTMLParser):
             self._newline(explicit=False)
 
     def handle_data(self, data: str) -> None:
+        data = data.translate(_INVISIBLE)
         if self._skip_depth or not data:
             return
         if self._pre_depth:
@@ -304,11 +309,13 @@ def rtf_to_text(raw: bytes) -> str:
                 k = j
                 if k < n and text[k] == "-":
                     k += 1
-                    if k >= n or not text[k].isdigit():
+                    if k >= n or text[k] not in _ASCII_DIGITS:
                         raise ClipboardError("malformed RTF: invalid parameter")
-                if k < n and text[k].isdigit():
-                    while k < n and text[k].isdigit():
+                if k < n and text[k] in _ASCII_DIGITS:
+                    while k < n and text[k] in _ASCII_DIGITS:
                         k += 1
+                    if k - j > _MAX_PARAM_CHARS:
+                        raise ClipboardError("malformed RTF: parameter too long")
                     param = int(text[j:k])
                     j = k
                 if j < n and text[j] == " ":
