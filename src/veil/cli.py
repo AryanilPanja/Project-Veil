@@ -285,6 +285,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="install even if veil is an editable install or imported from inside the project "
         "(unsafe: the agent can edit code the hooks run outside the sandbox)",
     )
+    ag_install.add_argument(
+        "--keep-updates",
+        action="store_true",
+        help="leave out CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, which also stops Claude Code's "
+        "auto-update and Remote Control (the other telemetry opt-outs stay)",
+    )
 
     ag_uninstall = ag_commands.add_parser(
         "uninstall", help="remove what install added: hooks, recorded settings, notice blocks"
@@ -292,6 +298,70 @@ def build_parser() -> argparse.ArgumentParser:
     ag_uninstall.add_argument(
         "--project", type=Path, default=None, metavar="DIR", help="project directory (default: cwd)"
     )
+
+    project_help = "one project only (default: every project, through your Claude user settings)"
+    ag_telemetry = ag_commands.add_parser(
+        "telemetry",
+        help="turn Claude Code's telemetry, error reports and feedback uploads off or on",
+        description="Claude Code sends usage metrics, error reports and (on request) "
+        "transcripts to Anthropic and its vendors. `off` turns that off for every project, "
+        "or for one with --project; `on` undoes exactly what `off` changed.",
+    )
+    tel_commands = ag_telemetry.add_subparsers(dest="telemetry_command", metavar="ACTION")
+    tel_off = tel_commands.add_parser("off", help="turn telemetry off")
+    tel_off.add_argument("--project", type=Path, default=None, metavar="DIR", help=project_help)
+    tel_off.add_argument(
+        "--keep-updates",
+        action="store_true",
+        help="keep Claude Code's auto-update and Remote Control (sends a little more)",
+    )
+    tel_on = tel_commands.add_parser("on", help="undo `telemetry off`")
+    tel_on.add_argument("--project", type=Path, default=None, metavar="DIR", help=project_help)
+    tel_status = tel_commands.add_parser(
+        "status", help="show each settings layer and what Claude Code sends"
+    )
+    tel_status.add_argument(
+        "--project", type=Path, default=None, metavar="DIR", help="project directory (default: cwd)"
+    )
+
+    ag_sbx = ag_commands.add_parser(
+        "sbx",
+        help="run Claude Code in a Docker sandbox, with its telemetry blocked",
+        description="Docker Sandboxes (sbx) run Claude Code in a microVM that sees only the "
+        "project, so veil's key and persona stay out of reach. Start with `setup`, then `run`.",
+    )
+    sbx_commands = ag_sbx.add_subparsers(dest="sbx_command", metavar="ACTION")
+    sandbox_help = "apply to one named sandbox (default: all sandboxes)"
+    sbx_setup = sbx_commands.add_parser(
+        "setup", help="turn telemetry off in this project and add sbx deny rules for it"
+    )
+    sbx_check = sbx_commands.add_parser(
+        "check", help="check the project's settings, the rules and the sandbox's policy log"
+    )
+    sbx_run = sbx_commands.add_parser(
+        "run", help="check, then start Claude Code in a sandbox (extra args after --)"
+    )
+    sbx_remove = sbx_commands.add_parser("remove", help="take the sbx deny rules out again")
+    for sub in (sbx_setup, sbx_check, sbx_run):
+        sub.add_argument(
+            "--project",
+            type=Path,
+            default=None,
+            metavar="DIR",
+            help="project directory (default: cwd)",
+        )
+    for sub in (sbx_setup, sbx_check, sbx_run, sbx_remove):
+        sub.add_argument("--sandbox", default=None, metavar="NAME", help=sandbox_help)
+    for sub in (sbx_setup, sbx_remove):
+        sub.add_argument(
+            "--dry-run", action="store_true", help="print what would run; change nothing"
+        )
+    sbx_setup.add_argument(
+        "--keep-updates",
+        action="store_true",
+        help="keep Claude Code's auto-update and Remote Control (sends a little more)",
+    )
+    sbx_run.add_argument("claude_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
 
     ag_hook = ag_commands.add_parser(
         "hook", help="Claude Code hook entry points (pre, post, stop, session-start)"
@@ -394,6 +464,45 @@ def run(argv: Sequence[str] | None) -> int:
     return int(ExitCode.OK)
 
 
+def _telemetry_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    from veil.agentguard import telemetry
+
+    if args.telemetry_command == "off":
+        if args.project is not None:
+            return telemetry.off_in_project(args.project, keep_updates=args.keep_updates)
+        return telemetry.off_everywhere(keep_updates=args.keep_updates)
+    if args.telemetry_command == "on":
+        if args.project is not None:
+            return telemetry.on_in_project(args.project)
+        return telemetry.on_everywhere()
+    if args.telemetry_command == "status":
+        project = args.project if args.project is not None else Path.cwd()
+        return telemetry.status(project, dict(os.environ))
+    parser.parse_args(["agent-guard", "telemetry", "--help"])
+    return int(ExitCode.USAGE)
+
+
+def _sbx_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    from veil.agentguard import sbx
+
+    project = getattr(args, "project", None) or Path.cwd()
+    if args.sbx_command == "setup":
+        return sbx.setup(
+            project, sandbox=args.sandbox, keep_updates=args.keep_updates, dry_run=args.dry_run
+        )
+    if args.sbx_command == "check":
+        return sbx.check(project, sandbox=args.sandbox)
+    if args.sbx_command == "run":
+        extra = list(args.claude_args)
+        if extra[:1] == ["--"]:
+            extra = extra[1:]
+        return sbx.run(project, extra, sandbox=args.sandbox)
+    if args.sbx_command == "remove":
+        return sbx.remove(sandbox=args.sandbox, dry_run=args.dry_run)
+    parser.parse_args(["agent-guard", "sbx", "--help"])
+    return int(ExitCode.USAGE)
+
+
 def _agent_guard_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.agent_guard_command == "install":
         from veil.agentguard.install import install_settings
@@ -405,12 +514,17 @@ def _agent_guard_command(args: argparse.Namespace, parser: argparse.ArgumentPars
             print_only=args.print,
             notice=args.notice,
             allow_editable=args.allow_editable,
+            keep_updates=args.keep_updates,
         )
     if args.agent_guard_command == "uninstall":
         from veil.agentguard.install import uninstall_settings
 
         project = args.project if args.project is not None else Path.cwd()
         return uninstall_settings(project)
+    if args.agent_guard_command == "telemetry":
+        return _telemetry_command(args, parser)
+    if args.agent_guard_command == "sbx":
+        return _sbx_command(args, parser)
     if args.agent_guard_command == "hook":
         if args.hook_command == "pre":
             from veil.agentguard.hook import run_pre

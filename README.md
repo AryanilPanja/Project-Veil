@@ -95,6 +95,8 @@ shared interfaces; the macOS backends sit next to the Linux ones and are picked 
 ```bash
 veil agent-guard install --warn  # recommended first step: ask instead of blocking
 veil agent-guard install         # strict blocking mode
+veil agent-guard telemetry off   # Claude Code telemetry off in every project
+veil agent-guard sbx setup       # or: run Claude Code in a Docker sandbox (then `sbx run`)
 veil agent-guard uninstall       # undo exactly what install added
 ```
 
@@ -105,8 +107,10 @@ veil agent-guard uninstall       # undo exactly what install added
   commands.
 - Tells the agent that veil is active, so it keeps fake names as they are and doesn't ask for
   real ones.
-- Turns off Claude Code's usage metrics, error reports, session survey and `/feedback`
-  uploads for the project. `veil agent-guard doctor` checks these and transcript retention.
+- Turns off Claude Code's usage metrics, error reports, session survey, `/feedback` uploads
+  and other non-essential traffic for the project (`telemetry off`: for every project). This
+  also stops auto-update; `--keep-updates` keeps it. `veil agent-guard doctor` checks these and
+  transcript retention.
 - Optional: a model from another family (Gemini through the Antigravity CLI) checks whether
   the diff does what you asked and whether the agent's "done, tests pass" is true.
 

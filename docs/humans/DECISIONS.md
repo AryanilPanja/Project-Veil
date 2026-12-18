@@ -2,7 +2,7 @@
 
 > **Audience:** the owner, contributors and every agent (agents read this before proposing changes).
 > **Update when:** a choice is made that someone might later question: technology, design, defaults, trade-offs, reversals.
-> **Last updated:** 2026-11-27
+> **Last updated:** 2026-12-18
 
 The full records are the maintainer's ADRs (Architecture Decision Records, kept locally,
 ADR-0001 … ADR-0033). This is the public summary of the ones that shape the project.
@@ -33,3 +33,4 @@ ADR-0001 … ADR-0033). This is the public summary of the ones that shape the pr
 | 2026-10-25 | Encrypted compiled-lexicon cache for fast starts | Hotkey budget ~250 ms | — |
 | 2026-11-27 | `GPL-3.0-only` rather than `-or-later` | The owner said "GPL 3.0"; widening later is possible, narrowing isn't | The owner wants future GPL versions |
 | 2026-11-27 | Docs split into `docs/agents/` (local) and `docs/humans/` (public) | Agents need dense rules and private state; people need plain explanations | — |
+| 2026-12-18 | agent-guard sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` by default, with `--keep-updates` to leave it out | Fewer requests to Anthropic and its vendors over auto-update and Remote Control; the owner chose it | Users report stale Claude Code versions or a broken Remote Control |

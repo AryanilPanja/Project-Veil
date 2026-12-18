@@ -38,6 +38,7 @@ def _no_real_config_dirs(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(sandbox / "config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(sandbox / "data"))
     monkeypatch.setenv("HOME", str(sandbox / "home"))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)  # else ~/.claude moves elsewhere
 
 
 @pytest.fixture(autouse=True)
@@ -463,6 +464,44 @@ def copy_watcher(monkeypatch):
 
     fake = FakeWatcher()
     monkeypatch.setattr(killswitch, "detect_watcher", lambda *a, **k: fake)
+    return fake
+
+
+class FakeSbx:
+    """Stands in for the `sbx` CLI (Docker Sandboxes): records argv, never runs it.
+
+    Not installed unless a test sets `path`; `outputs` maps ("policy", "ls") etc. to stdout."""
+
+    def __init__(self) -> None:
+        self.path: str | None = None
+        self.calls: list[list[str]] = []
+        self.interactive: list[list[str]] = []
+        self.outputs: dict[tuple[str, ...], str] = {}
+        self.returncode = 0
+        self.stderr = ""
+        self.session_status = 0
+
+    def __call__(self, argv):
+        import subprocess
+
+        self.calls.append(list(argv))
+        out = self.outputs.get(tuple(argv[1:3]), "")
+        return subprocess.CompletedProcess(argv, self.returncode, out, self.stderr)
+
+    def run_interactive(self, argv) -> int:
+        self.interactive.append(list(argv))
+        return self.session_status
+
+
+@pytest.fixture(autouse=True)
+def sbx_cli(monkeypatch):
+    """No test may find, run or change the owner's real Docker Sandboxes."""
+    from veil.agentguard import sbx
+
+    fake = FakeSbx()
+    monkeypatch.setattr(sbx, "_run", fake)
+    monkeypatch.setattr(sbx, "_run_interactive", fake.run_interactive)
+    monkeypatch.setattr(sbx, "_find_sbx", lambda: fake.path)
     return fake
 
 

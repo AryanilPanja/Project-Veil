@@ -3,6 +3,18 @@
 Hooks for Claude Code that keep a coding agent away from veil's secrets and flag edits that
 make tests, checks or ML evaluation pass without the code working.
 
+## Pick a setup
+
+| You want | Run | Section |
+|---|---|---|
+| The guard on a project you open with Claude Code | `veil agent-guard install --warn` | [What install changes](#what-install-changes) |
+| Claude Code's telemetry off everywhere, with or without the guard | `veil agent-guard telemetry off` | [Telemetry](#telemetry) |
+| Claude Code in a Docker sandbox, telemetry blocked at the network | `veil agent-guard sbx setup`, then `sbx run` | [Docker Sandboxes](#docker-sandboxes-sbx) |
+
+The guard and a sandbox are two ways to keep the agent away from veil's files; use one per
+project, not both (the guard's hooks can't run inside a sandbox). Telemetry off works with
+either.
+
 ```bash
 veil agent-guard install --warn       # recommended first step: ask instead of blocking
 veil agent-guard install              # strict mode: block protected actions outright
@@ -11,6 +23,15 @@ veil agent-guard review               # the same diff review, by hand or in CI (
 veil agent-guard review --second      # plus the second-model review (off by default; below)
 veil agent-guard doctor               # check the guard, telemetry and transcript retention
 veil agent-guard uninstall            # undo exactly what install added
+
+veil agent-guard telemetry off        # every project (--project DIR: one project)
+veil agent-guard telemetry status     # each settings layer and what Claude Code sends
+veil agent-guard telemetry on         # undo exactly what `off` changed
+
+veil agent-guard sbx setup            # telemetry off in this project + sbx deny rules
+veil agent-guard sbx run              # check, then start Claude Code in a sandbox
+veil agent-guard sbx check            # rules in place? did Claude Code try to reach them?
+veil agent-guard sbx remove           # take the deny rules out again
 ```
 
 ## Install it from outside the project
@@ -52,11 +73,15 @@ to `veil agent-guard install` once you know the rules fit your workflow.
     on Linux).
   - `disableBypassPermissionsMode`: the agent can't be switched to skip-all-permissions.
 - `env`: `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`,
-  `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY` and `DISABLE_FEEDBACK_COMMAND` set to `1`. Claude
-  Code then sends no usage metrics or error reports for the project, doesn't show the session
-  survey (whose follow-up question uploads the transcript), and turns off `/feedback`, `/bug`
-  and `/share`, which upload the conversation and keep it for 5 years. Auto-update still
-  works; `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` would turn that off too.
+  `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY`, `DISABLE_FEEDBACK_COMMAND` and
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set to `1`. Claude Code then sends no usage
+  metrics or error reports for the project, doesn't show the session survey (whose follow-up
+  question uploads the transcript), and turns off `/feedback`, `/bug` and `/share`, which
+  upload the conversation and keep it for 5 years. The last variable also stops auto-update,
+  plugin auto-update, release notes and feature flags, so Remote Control is unavailable; run
+  `claude update` by hand. `--keep-updates` leaves it out (and takes it back out if an
+  earlier install added it); the four opt-outs above still apply. See [Telemetry](#telemetry)
+  for turning these off in every project.
 - `.claude/agent-guard.installed.json`: a record of what install added (deny rules, sandbox
   keys, env entries, hooks) and which values it overwrote. `uninstall` reverses exactly
   that. Before it rewrites `.claude/settings.json`, install keeps the old file as
@@ -76,7 +101,8 @@ to `veil agent-guard install` once you know the rules fit your workflow.
 | Feature | Sends anything? | Destination and contents |
 |---|---|---|
 | `install` / hooks / `review` | **Local only** | Never leaves your machine. Writes `.claude/settings.json`, its manifest and backup (and `CLAUDE.md` / `AGENTS.md` with `--notice`), and logs locally (`~/Library/Logs/veil/` on macOS, `~/.local/state/veil/` on Linux). |
-| Telemetry opt-outs in `env` | **Reduces uploads** | Turns off Claude Code metrics, error reports, session surveys, and `/feedback` / `/bug` / `/share` transcript uploads for the project. |
+| Telemetry opt-outs in `env` | **Reduces uploads** | Turns off Claude Code metrics, error reports, session surveys, `/feedback` / `/bug` / `/share` transcript uploads and update checks, for the project or (`telemetry off`) for every project. |
+| `sbx` | **Local only** | Runs the local `sbx` CLI, which changes your Docker Sandboxes policy (`setup`, `remove`) or reads it (`check`, `run`). |
 | `[second_review]` / `--second` | **Off by default** | Only when configured in `.veil-agent-guard.toml` or invoked with `--second`: sends the redacted `git diff` (and typed session requests / final reply when `send_task = true`) to Gemini via `agy`. |
 
 ## Uninstalling cleanly
@@ -93,6 +119,69 @@ veil agent-guard uninstall            # or --project /path/to/repo
   only the hooks are removed and it says so.
 - Removes the `<!-- veil:begin --> ... <!-- veil:end -->` notice block from `CLAUDE.md` and
   `AGENTS.md` if present (and deletes those files if they become empty).
+
+## Telemetry
+
+Claude Code sends usage metrics and error reports to Anthropic's vendors, shows surveys, and
+uploads a conversation when you use `/feedback`, `/bug` or `/share`. `install` turns these off
+for the project it guards. To turn them off for every project, guarded or not:
+
+```bash
+veil agent-guard telemetry off                  # user settings: every project
+veil agent-guard telemetry off --keep-updates   # same, but Claude Code keeps auto-updating
+veil agent-guard telemetry off --project DIR    # one project's settings only (no hooks)
+veil agent-guard telemetry status               # what each settings layer says, and the result
+veil agent-guard telemetry on                   # put the user settings back (--project DIR too)
+```
+
+- `off` writes the five variables listed under [What install changes](#what-install-changes)
+  into Claude Code's user settings, `~/.claude/settings.json` (or
+  `$CLAUDE_CONFIG_DIR/settings.json`). Only `env` is touched, and a missing `~/.claude` is
+  created private.
+- What it added and the values it replaced are recorded in `veil-agent-guard.installed.json`
+  next to the settings file; `on` puts back exactly that, so a setting you had before stays.
+- The user settings cover projects Claude Code hasn't been told to trust yet: Claude Code
+  holds most of a project's own `env` until you trust the folder.
+- `--project DIR` writes the same `env` into that project's `.claude/settings.json`, with no
+  hooks or permissions. `on --project DIR` takes back only those entries and leaves the guard
+  in place if it is installed.
+- `status` lists each layer (every project, this project, this project's local settings,
+  your shell), then what Claude Code does with them all combined. It exits 1 while
+  something is still sent.
+
+## Docker Sandboxes (`sbx`)
+
+[Docker Sandboxes](https://docs.docker.com/sandboxes/) run Claude Code in a microVM that sees
+only the project, so veil's key and persona on the host are out of the agent's reach
+whatever it runs. Its outbound traffic goes through a deny-by-default proxy.
+
+```bash
+veil agent-guard sbx setup            # 1. once per project (--dry-run shows what it does)
+veil agent-guard sbx run              # 2. each session; extra Claude args after --
+veil agent-guard review               # 3. on the host: review the session's diff
+veil agent-guard sbx check            # any time: settings, rules, and the policy log
+```
+
+- `setup` turns telemetry off in the project's settings, because a sandbox reads the project's
+  `.claude/settings.json` but not your `~/.claude`. Then it adds `sbx policy deny network`
+  rules for the two hosts Claude Code sends telemetry to: `http-intake.logs.us5.datadoghq.com`
+  (usage metrics) and `browser-intake-us5-datadoghq.com` (error reports), from
+  [Claude Code's network list](https://code.claude.com/docs/en/network-config). A deny rule
+  wins over any allow rule, so the block holds under every sbx preset. `--sandbox NAME` limits
+  the rules to one sandbox.
+- `setup` refuses a project that has the guard installed: the hooks start your host's Python
+  by absolute path, which the sandbox doesn't have, and the pre-tool hook would then block
+  every tool call. Run `veil agent-guard uninstall` first; the sandbox does the hooks' job of
+  keeping the agent away from veil's files.
+- `run` checks the same things and stops with the fix if one is missing, then runs
+  `sbx run claude <project>`. When the session ends it reminds you to run `review`.
+- `check` reads `sbx policy ls` and `sbx policy log`: whether each deny rule is there, and
+  whether Claude Code tried to reach a telemetry host (and so was blocked). It exits 1 if
+  something needs fixing, and works without sbx installed for the project part.
+- `remove` takes the deny rules out. The project's telemetry settings stay; `telemetry on
+  --project .` undoes those.
+- If your organisation manages sandbox policy, local rules are inactive: `setup` shows sbx's
+  error and asks you to have the admin deny the two hosts.
 
 ## The hooks
 
@@ -235,7 +324,11 @@ not `[second_review]` is on.
 environment, and reports:
 
 - whether the hooks, the sandbox and the bypass-mode lock are in place;
-- each telemetry opt-out above, or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`;
+- each telemetry opt-out above, or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, which Claude
+  Code treats as on for any non-empty value (`0` and `false` included), with what it also
+  stops;
+- whether your user settings turn telemetry off for projects without the guard (fix:
+  `veil agent-guard telemetry off`);
 - OpenTelemetry export that includes prompts or tool content (`OTEL_LOG_USER_PROMPTS`,
   `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT`);
 - `cleanupPeriodDays` over 30: Claude Code keeps plaintext transcripts in
