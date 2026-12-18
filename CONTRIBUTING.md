@@ -2,7 +2,7 @@
 
 > **Audience:** people contributing code, docs, tests or reviews to Project Veil.
 > **Update when:** the setup, checks, review rules, privacy rules or licence terms change.
-> **Last updated:** 2026-11-29
+> **Last updated:** 2026-12-18
 
 Thanks for helping. veil swaps personal details for a consistent fake persona before text reaches
 an AI chat or coding agent, and translates the answers back. See
@@ -18,20 +18,21 @@ under **GNU GPL version 3** with an attribution term ([LICENSE](LICENSE),
 4. [Development setup](#4-development-setup)
 5. [Project layout](#5-project-layout)
 6. [Running checks](#6-running-checks)
-7. [Testing standards](#7-testing-standards)
-8. [Code style](#8-code-style)
-9. [Design invariants](#9-design-invariants)
-10. [Privacy and security](#10-privacy-and-security)
-11. [Dependency audit](#dependency-audit)
+7. [Run CI before you open a pull request](#7-run-ci-before-you-open-a-pull-request)
+8. [Testing standards](#8-testing-standards)
+9. [Code style](#9-code-style)
+10. [Design invariants](#10-design-invariants)
+11. [Privacy and security](#11-privacy-and-security)
 12. [Design changes and decisions](#12-design-changes-and-decisions)
 13. [Licence](#13-licence)
 14. [Getting help](#14-getting-help)
 15. [Porting to macOS](#15-porting-to-macos)
+- [Dependency audit](#dependency-audit)
 
 ## 1. Welcome and picking a task
 
-Every task is a [GitHub issue](https://github.com/AryanilPanja/Project-Veil/issues); the public
-summary is [ROADMAP.md](ROADMAP.md). Labels help you choose:
+Every task is a GitHub issue (the [ROADMAP.md](ROADMAP.md) summary links them). Labels help you
+choose:
 
 | Label | Meaning |
 |---|---|
@@ -42,8 +43,8 @@ summary is [ROADMAP.md](ROADMAP.md). Labels help you choose:
 1. Read the issue and the relevant public docs.
 2. **Comment on the issue to claim it before you start**, so two people don't build the same thing.
 3. If the issue is labelled `needs design`, describe your approach first (see §12).
-4. New contributor? Your first CI run waits for a maintainer's approval. That is automatic; just
-   open the pull request and wait.
+4. New contributor? Your first CI run waits for a maintainer's approval; §7 explains the options
+   for running CI before you open a pull request.
 
 For a hands-on introduction, follow
 [GETTING-STARTED.md](docs/humans/GETTING-STARTED.md).
@@ -61,31 +62,32 @@ git commit -s -m "..."     # adds a Signed-off-by line with your name and git au
 ```
 
 Set your git author email to the noreply address GitHub provides for your account, so your real
-address never ends up in history. CI checks every commit in a pull request for the sign-off line.
-Forgot one? `git rebase --signoff main`, then force-push your branch.
+address never ends up in history:
+
+```bash
+git config user.email "<id>+<user>@users.noreply.github.com"
+```
+
+CI checks every commit in a pull request for the sign-off line. Forgot one?
+`git rebase --signoff main`, then force-push your branch.
 
 ## 3. Fork, branch, pull request
 
 1. Use GitHub's **Fork** button, then clone your fork.
 2. Create a branch per task, named `<area>/<short-task>` (for example `macos/t1-ci`).
-3. Commit with `-s` (§2), using your GitHub noreply address as the author email.
-4. Open a pull request **into `main`** of this repository. One task per pull request; small pull
-   requests get reviewed faster. Stacked pull requests only when a maintainer asked for them.
+3. Commit with `-s` (§2), using your GitHub noreply address as the author email. Commits follow
+   [Conventional Commits](https://www.conventionalcommits.org/) (`fix(engine): ...`,
+   `feat(macos): ...`).
+4. Open a pull request **into `main`** of this repository. One task per pull request; describe what
+   changed and why, and link the issue. Small pull requests get reviewed faster. Stacked pull
+   requests only when a maintainer asked for them.
 5. Keep the branch up to date with `main` (the branch ruleset requires it), and make sure CI is
    green. A maintainer reviews and merges; please don't push to `main` (it is protected).
 
 ## 4. Development setup
 
 Requires [uv](https://docs.astral.sh/uv/); it installs Python 3.13 (pinned in `.python-version`)
-and all dependencies from `uv.lock`.
-veil is licensed under GPL-3.0-only with an attribution term (see [LICENSE](LICENSE) and
-[NOTICE](NOTICE)).
-
-## Sign off your commits (DCO)
-
-By contributing you agree that your contribution is licensed under the same terms, and you
-certify the [Developer Certificate of Origin 1.1](https://developercertificate.org/): you wrote
-it, or have the right to submit it under this license. Sign off every commit:
+and all dependencies from `uv.lock`:
 
 ```bash
 uv sync                     # create the environment, exactly as locked
@@ -130,13 +132,54 @@ VEIL_PERF_BUDGET_MS=1500 uv run pytest -q             # CI's shared-runner perf 
 uv run --with pytest-cov pytest --cov=veil --cov-branch  # coverage
 ```
 
+The suite is also set up for parallel runs and for running only what a change touches:
+
+```bash
+uv run python -m pytest --testmon-noselect -n auto -q   # the full suite, in parallel
+uv run python -m pytest --testmon -q                    # while you work: only affected tests
+```
+
 The required CI check names are **`lint + tests (Python 3.13)`** and **`DCO sign-off`**; don't
-rename them, because the branch ruleset requires those exact names (a macOS job is coming with the
-macOS pull requests). `CI` also runs the stress Hypothesis profile on the engine tests.
+rename them, because the branch ruleset requires those exact names. `CI` also runs the macOS job
+(`lint + tests (Python 3.13, macOS)`) and the stress Hypothesis profile on the engine tests.
 
-## 7. Testing standards
+**Pre-commit (optional).** If you want formatting and a few file checks before each commit,
+install [pre-commit](https://pre-commit.com/) once in the repository:
 
-Every change ships tests. Cover:
+```bash
+uvx pre-commit install        # once; then it runs on every commit
+uvx pre-commit run --all-files  # run it by hand over the whole tree
+```
+
+The hooks are in [.pre-commit-config.yaml](.pre-commit-config.yaml). They are a convenience, not
+the gate: CI stays the real gate, and the test suite is deliberately not a hook (too slow for every
+commit).
+
+For platform code, also run the opt-in tests on a real machine: macOS needs the commands and
+environment variables in [docs/macos.md](docs/macos.md) (real Keychain, pasteboard and RAM disk).
+
+## 7. Run CI before you open a pull request
+
+You do not have to open a pull request to see the real CI. Any of these three routes runs the same
+workflow that will judge your change:
+
+- **Locally.** Run the commands in §6 (`uv run ruff check . && uv run ruff format --check .` and
+  `uv run pytest -q`), and optionally the pre-commit hooks. This catches most failures before
+  anything leaves your machine.
+- **In your own fork, with no pull request.** A fork starts with workflows disabled. Open the
+  **Actions** tab of your fork and enable workflows, then choose **CI → Run workflow** on your
+  branch. The workflow has `workflow_dispatch`, so this runs the Linux and macOS jobs on your
+  fork's runners, using your fork's settings and limits.
+- **As a draft pull request.** CI runs on draft pull requests too. If this is your first
+  contribution, the first run waits until the owner (a maintainer) approves it; later runs start on
+  their own. Mark the pull request ready for review once it is green.
+
+This is safe to do: CI triggers on `pull_request`, uses read-only permissions and needs no secrets,
+so a fork's workflow cannot reach this repository's credentials or settings.
+
+## 8. Testing standards
+
+Every change ships tests. New behaviour needs a test that fails without it. Cover:
 
 - the happy path;
 - edge cases: Unicode and Indic scripts, NFD (decomposed text), empty values, boundaries;
@@ -162,23 +205,27 @@ Hypothesis gotchas that have already cost someone time:
 - never delete or weaken an existing test to make a run pass. If a test looks wrong, say so in the
   pull request and explain why.
 
-## 8. Code style
+## 9. Code style
 
 - Match the surrounding code. Comments are short; module docstrings say what a module is and cite
   the spec section or issue where useful.
 - `ruff` is the single lint and format tool ([pyproject.toml](pyproject.toml)). Its T20 rule
-  forbids `print`: **all terminal output goes through `src/veil/ui.py`**.
+  forbids `print`: **all terminal output goes through `src/veil/ui.py`**. The linter also enforces
+  these rules:
+  - only `src/veil/ui.py` prints; everything else returns values or raises;
+  - no `logging`, no `yaml.load` (use `veil.persona.yamlio`), no `tempfile.NamedTemporaryFile`.
 - Errors are value-free. Messages carry field paths, codes and counts — never persona values, and
   never a home directory path, which names a person. Raise the project's error types; they map to
   the global table in [exitcodes.py](src/veil/exitcodes.py). **Don't renumber existing exit codes.**
 - Platform-specific code lives in small modules behind an interface (`keystore.SecretBackend`,
-  `clip/io.py`, `killswitch.py`, `shortcuts.py`, `paths.py`, `hardening.py`) so another platform can
-  swap it.
-- Fail closed everywhere a real value could escape.
+  `clip/io.py`, `killswitch.py`, `shortcuts.py`, `paths.py`, `hardening.py`). The shared interfaces
+  are `Clipboard`, `Notifier`, `SecretBackend`, `Watcher` and `Timers`, each picked by
+  `sys.platform` in the matching `detect()` function, so another platform can swap it and shared
+  code stays shared.
 - Keep dependencies minimal, with platform markers for OS-only packages; explain any new runtime
   dependency in the pull request.
 
-## 9. Design invariants
+## 10. Design invariants
 
 Don't break these:
 
@@ -192,7 +239,7 @@ Don't break these:
   block once sent is re-sent byte-identical); pass unknown blocks, fields, headers and SSE events —
   including `ping` — through without dropping or reordering them.
 
-## 10. Privacy and security
+## 11. Privacy and security
 
 - **Never put real personal data** in code, tests, fixtures, docs, logs, issue text, screenshots or
   commit messages. Use the synthetic persona in examples. Your own persona file is git-ignored;
@@ -206,18 +253,6 @@ Don't break these:
   or another process. Out of scope: the fact that your AI account identifies you, and unique
   content you write yourself.
 
-## Dependency audit
-
-The `lint + tests (Python 3.13)` job in [.github/workflows/ci.yml](.github/workflows/ci.yml)
-exports the locked dependency set with `uv export --frozen --no-hashes --no-emit-project` and scans
-it with a pinned `uvx pip-audit`. A known vulnerability fails the job; the committed lockfile is
-the source of truth. Actions are pinned to full commit SHAs, and
-[Dependabot](.github/dependabot.yml) groups updates into one pull request per ecosystem.
-
-For a false positive, add `--ignore-vuln <ID>` to the pip-audit command in `ci.yml` with a comment
-linking the advisory and the date of the review. Re-check each exception at review time; never
-ignore a vulnerability without that record.
-
 ## 12. Design changes and decisions
 
 Small fixes can go straight to a pull request. Anything that changes behaviour, adds a dependency
@@ -230,69 +265,15 @@ decision; ask for the background on any area you touch. Past decisions and their
 
 Project Veil is **GPL-3.0-only**: you may redistribute and modify it under version 3 of the GNU
 General Public License, with one extra term in [NOTICE](NOTICE) — keep the attribution line and the
-copyright notices when you convey the work. The DCO sign-off in §2 is your certification that you
-have the right to contribute under those terms; it is not a separate licence. See
-[LICENSE](LICENSE) for the full text.
-## Set up
-
-Pick a task from [ROADMAP.md](ROADMAP.md) (each one is a GitHub issue) and comment on its issue to
-claim it before you start. Requires [uv](https://docs.astral.sh/uv/); it installs Python 3.13.
-
-```bash
-uv sync                                   # Python 3.13 and the locked dependencies
-uv run veil --version
-```
-
-## Before you push
-
-```bash
-uv run ruff check . && uv run ruff format --check .
-uv run python -m pytest --testmon-noselect -n auto -q    # the full suite, in parallel
-```
-
-- While you work, run only what your change touches: `uv run python -m pytest --testmon -q`.
-- Platform code: run the opt-in tests on a real machine too (see `docs/macos.md`).
-- New behaviour needs a test that fails without it: the happy path, edge cases (Unicode and
-  Indic scripts, empty values, boundaries) and failure modes.
-- Code in `src/veil/engine/` also needs property tests (hypothesis).
-
-## Rules the linter and tests enforce
-
-- Only `src/veil/ui.py` prints. Everything else returns values or raises.
-- No `logging`, no `yaml.load` (use `veil.persona.yamlio`), no `tempfile.NamedTemporaryFile`.
-- Messages and errors never contain persona values; field paths, counts and fake-side text only.
-
-## Privacy
-
-- Never commit real personal data: not in code, tests, fixtures, docs, logs or commit messages.
-  Tests use the synthetic persona Jane Doe → Alex Smith (`tests/fixtures/synthetic_jane.yaml`).
-- Your `persona.yaml` is git-ignored; `persona.example.yaml` is the blank template.
-- Commit with your GitHub noreply address
-  (`git config user.email <id>+<user>@users.noreply.github.com`).
-- Fail closed: on any error veil clears the clipboard or refuses; it never lets real text through.
-  Errors never switch veil off.
-
-## Pull requests
-
-1. Fork `AryanilPanja/Project-Veil` on GitHub and clone your fork.
-2. Create a branch per task, named `<area>/<short-task>` (e.g. `macos/t1-ci`).
-3. Open a pull request **into `main`** of `AryanilPanja/Project-Veil`. One topic per pull
-   request; describe what changed and why, and link the issue.
-4. CI (lint, tests on Linux and macOS, sign-off) must pass, and the owner must approve. On your
-   first pull request, CI waits until the owner allows it to run. The owner merges; `main` is
-   protected.
-
-- Commits follow Conventional Commits (`fix(engine): ...`, `feat(macos): ...`).
-- Design changes (a new platform backend, a new dependency, a change in behaviour) are discussed
-  in an issue or the pull request description first: what, why, alternatives.
-- Platform-specific code goes behind the existing interfaces (`Clipboard`, `Notifier`,
-  `SecretBackend`, `Watcher`, `Timers`) and is picked by `sys.platform` in the matching
-  `detect()` function. Shared code stays shared.
+copyright notices when you convey the work (GPL-3.0 section 7(b)). A modified version must say that
+it is modified (section 7(c)); the attribution in `NOTICE` and in `veil --version` stays intact.
+The DCO sign-off in §2 is your certification that you have the right to contribute under those
+terms; it is not a separate licence. See [LICENSE](LICENSE) for the full text.
 
 ## 14. Getting help
 
 Open an issue for a bug, a question or a broader idea. For a security problem,
-use the private reporting route in §10. Please include only synthetic values when demonstrating a
+use the private reporting route in §11. Please include only synthetic values when demonstrating a
 problem.
 
 ## 15. Porting to macOS
@@ -303,12 +284,16 @@ hardening, shortcuts); images and rich-only text; and finally `veil agent-guard`
 `macos-latest` job in `.github/workflows/ci.yml`; its failures are the to-do list. Keep the required
 Linux check names unchanged (§6), keep Linux behaviour unchanged unless the pull request says
 otherwise, and test each backend with fakes (real-system tests are opt-in). The platform-specific
-code is small and isolated (§8); each backend needs a short design proposal before the code (§12).
-For a false positive, add `--ignore-vuln <ID>` to the pip-audit command in `.github/workflows/ci.yml`
-with a comment linking the advisory and the date of the review. Re-check each exception at review
-time; never ignore a vulnerability without that record.
+code is small and isolated (§9); each backend needs a short design proposal before the code (§12).
 
-## License
+## Dependency audit
 
-Keep the attribution in `NOTICE` and `veil --version` intact (GPL-3.0 section 7(b)). A modified
-version must say that it is modified (section 7(c)).
+The `lint + tests (Python 3.13)` job in [.github/workflows/ci.yml](.github/workflows/ci.yml)
+exports the locked dependency set with `uv export --frozen --no-hashes --no-emit-project` and scans
+it with a pinned `uvx pip-audit`. A known vulnerability fails the job; the committed lockfile is
+the source of truth. Actions are pinned to full commit SHAs, and
+[Dependabot](.github/dependabot.yml) groups updates into one pull request per ecosystem.
+
+For a false positive, add `--ignore-vuln <ID>` to the pip-audit command in `ci.yml` with a comment
+linking the advisory and the date of the review. Re-check each exception at review time; never
+ignore a vulnerability without that record.
