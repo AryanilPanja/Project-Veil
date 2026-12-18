@@ -51,7 +51,8 @@
 ## Key flows
 1. **Sanitize:** read `text/plain` → load the engine (cache, else decrypt + build) → forward
    translate → ask about sensitive terms → write `text/plain` only → drop the original from
-   Klipper's history → notify counts. Any error → placeholder, clear, critical notification.
+   Klipper's history → notify counts. Any error → placeholder, clear, drop the original from
+   Klipper's history, critical notification. A Deny drops it from the history too.
 2. **veil ON:** `veil on` writes and starts the `veil-watch` user service: `wl-paste --watch`
    runs one sanitize per copy; veil's own writes are skipped once; if the service dies, a check
    5 s later raises an alarm (veil never switches itself OFF).

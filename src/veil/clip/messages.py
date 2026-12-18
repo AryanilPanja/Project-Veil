@@ -141,7 +141,12 @@ def notification(outcome: Outcome) -> Message:
     if outcome.skipped is Skip.DENIED:
         return Message(
             "veil: withheld, clipboard cleared",
-            f"Sensitive: {describe(outcome.asked)}. Nothing to paste.",
+            "\n".join(
+                [
+                    f"Sensitive: {describe(outcome.asked)}. Nothing to paste.",
+                    *filter(None, [HISTORY_NOTES.get(outcome.history)]),
+                ]
+            ),
         )
     if outcome.skipped is not None:
         return _skipped(outcome.action, outcome.skipped)
@@ -193,19 +198,24 @@ def notification(outcome: Outcome) -> Message:
     return Message(f"veil: {where}, {found}", "\n".join(body))
 
 
-def error_line(scrub: Scrub | None) -> str:
-    """The stderr line after an error (M2.5). The error itself is reported by the CLI."""
+def error_line(scrub: Scrub | None, history: Forget | None = None) -> str:
+    """The stderr line after an error (M2.5). The error itself is reported by the CLI.
+    `history`: what removing the original from the clipboard history did (#39)."""
     if scrub is None:
         return "veil: nothing restored; the clipboard is unchanged"
-    return {
+    line = {
         Scrub.CLEARED: "veil: clipboard cleared (fail closed); copy the text again and retry",
         Scrub.REPLACED: "veil: clipboard replaced by a placeholder (clearing failed); "
         "copy the text again and retry",
         Scrub.FAILED: "veil: clipboard NOT cleared: do not paste, it may hold unsanitized text",
     }[scrub]
+    warning = HISTORY_LINES.get(history)
+    return f"{line}\n{warning}" if warning else line
 
 
-def error_notification(safe_message: str, scrub: Scrub | None) -> Message:
+def error_notification(
+    safe_message: str, scrub: Scrub | None, history: Forget | None = None
+) -> Message:
     """After an error (M2.5). `safe_message` is value-free (a VeilError's message or a class
     name); `scrub` is what fail_closed did, None for restore (nothing to protect)."""
     detail = f"({_plain(safe_message)})"
@@ -217,6 +227,9 @@ def error_notification(safe_message: str, scrub: Scrub | None) -> Message:
     else:
         summary = f"veil error: clipboard {scrub.value}"
         body = "Nothing to paste. Copy the text again and retry."
+    note = HISTORY_NOTES.get(history)
+    if note:
+        body = f"{body}\n{note}"
     return Message(summary, f"{body}\n{detail}", Urgency.CRITICAL, icon="dialog-error")
 
 
