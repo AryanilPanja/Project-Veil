@@ -38,6 +38,7 @@ def _no_real_config_dirs(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(sandbox / "config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(sandbox / "data"))
     monkeypatch.setenv("HOME", str(sandbox / "home"))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)  # else ~/.claude moves elsewhere
 
 
 @pytest.fixture(autouse=True)
