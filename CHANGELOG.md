@@ -6,6 +6,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: SemV
 
 Changes in the veil-macos fork of Project Veil by Aryanil Panja.
 
+### Fixed
+
+- The original is now also removed from KDE Klipper's history after a Deny (ask-before-send)
+  and after an error that clears the clipboard, not only after a successful sanitize (#39).
+  The history is rebuilt the same way, ending on a veil placeholder and a clear, so Klipper's
+  "prevent empty clipboard" cannot put the original back. Watcher runs still leave the history
+  alone. Messages report the result, value-free.
+
 ### Added
 
 - macOS support (`docs/macos.md`):

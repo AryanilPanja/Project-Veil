@@ -12,7 +12,8 @@ about "Alex"; you get them back with your real details restored.
 > Still to come before the release: testing on the chat sites themselves (milestone M4).
 > **macOS:** sanitize, restore, sanitize-then-paste (`Cmd+V`), `veil ON`, exported `.shortcut`
 > workflows and a menu-bar status item (`veil menubar`), through the Keychain, the pasteboard and
-> launchd ([`docs/macos.md`](docs/macos.md)).
+> launchd. Mac setup and hotkeys: [`README.macos.md`](README.macos.md); internals:
+> [`docs/macos.md`](docs/macos.md).
 > **Getting started:** [`docs/humans/GETTING-STARTED.md`](docs/humans/GETTING-STARTED.md) ·
 > [Architecture & docs](docs/humans/README.md) · [Roadmap](ROADMAP.md).
 
@@ -44,7 +45,8 @@ The persona in these screenshots is the synthetic one from the test suite.
 ## Platform support
 
 Veil is built and tested first on **Linux, KDE Plasma 6 on Wayland** (Fedora). macOS runs the
-same code with small platform backends ([`docs/macos.md`](docs/macos.md)).
+same code with small platform backends: setup in [`README.macos.md`](README.macos.md), internals
+in [`docs/macos.md`](docs/macos.md).
 
 **Requirements on Linux:**
 - Linux with systemd: veil keeps temporary plaintext only in your login session's in-memory
@@ -123,8 +125,9 @@ veil does not read text inside images.
 **Clipboard history (KDE Klipper):** after you sanitize, veil removes your *original* text from
 Klipper's history. Klipper has no "remove one entry" call, so veil rebuilds the history without it:
 your other text entries are kept, but image entries drop out of the history. If that fails, the
-notification warns you. Other clipboard managers are not handled, and when a sanitize is denied or
-fails, the original stays in the history. On macOS, clipboard managers that honour the
+notification warns you. The same cleanup runs when you deny an ask-before-send prompt and when a
+sanitize fails, so the original does not stay in the history after either. The automatic copy
+watcher never rebuilds the history. Other clipboard managers are not handled. On macOS, clipboard managers that honour the
 [nspasteboard.org](http://nspasteboard.org) markers skip veil's writes.
 
 **macOS copy watcher:** a paste within 0.25 s of a copy can still carry the original

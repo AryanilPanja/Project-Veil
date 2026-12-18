@@ -177,9 +177,11 @@ class RecordingForgetter:
 
         self.result = Forget.NOT_RUNNING
         self.calls = 0
+        self.originals: list[str] = []
 
     def __call__(self, original, put_back):
         self.calls += 1
+        self.originals.append(original)
         return self.result
 
 

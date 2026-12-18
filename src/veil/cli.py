@@ -745,24 +745,37 @@ def _execute_clip(
         return load_engine(keystore, store, ask_passphrase=_ask_passphrase)
 
     board = None
+    forget = None
+    capture = commands.ReadCapture()
     try:
         board = detect()
         if clip_command == "restore":
             outcome = commands.restore(board, load)
         elif clip_command == "from-selection":
-            outcome = commands.from_selection(board, load, _asker(no_notify), history.detect())
+            forget = history.detect()
+            outcome = commands.from_selection(
+                board, load, _asker(no_notify), forget, capture=capture
+            )
         else:  # sanitize, paste
             # No history rebuild inside watcher runs: its re-adds are clipboard changes that
             # would wake the watcher again. Picking an entry from the history while veil is ON
             # is itself a copy, so it gets sanitized anyway (sweep 2026-10-26).
             forget = None if auto else history.detect()
-            outcome = commands.sanitize(board, load, _asker(no_notify), forget, auto=auto)
+            outcome = commands.sanitize(
+                board, load, _asker(no_notify), forget, auto=auto, capture=capture
+            )
     except (Exception, KeyboardInterrupt) as error:
         # Fail closed (M2.5, spec §4.4), then let `main` report the error and pick the exit code.
         scrub = None if clip_command == "restore" else commands.fail_closed(board)
-        ui.err(messages.error_line(scrub))
+        # The original may still be in Klipper's history (#39). Not in watcher runs (see above).
+        forgotten = None
+        if forget is not None and not auto and capture.original:
+            forgotten = commands.forget_after_error(board, forget, capture.original)
+        ui.err(messages.error_line(scrub, forgotten))
         if not no_notify:
-            notify.detect().notify(messages.error_notification(messages.error_detail(error), scrub))
+            notify.detect().notify(
+                messages.error_notification(messages.error_detail(error), scrub, forgotten)
+            )
         raise
     if clip_command == "paste":
         from veil.clip import paste
