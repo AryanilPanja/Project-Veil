@@ -12,7 +12,8 @@ about "Alex"; you get them back with your real details restored.
 > Still to come before the release: testing on the chat sites themselves (milestone M4).
 > **macOS:** sanitize, restore, sanitize-then-paste (`Cmd+V`), `veil ON`, exported `.shortcut`
 > workflows and a menu-bar status item (`veil menubar`), through the Keychain, the pasteboard and
-> launchd ([`docs/macos.md`](docs/macos.md)).
+> launchd. Mac setup and hotkeys: [`README.macos.md`](README.macos.md); internals:
+> [`docs/macos.md`](docs/macos.md).
 > **Getting started:** [`docs/humans/GETTING-STARTED.md`](docs/humans/GETTING-STARTED.md) ·
 > [Architecture & docs](docs/humans/README.md) · [Roadmap](ROADMAP.md).
 
@@ -44,7 +45,8 @@ The persona in these screenshots is the synthetic one from the test suite.
 ## Platform support
 
 Veil is built and tested first on **Linux, KDE Plasma 6 on Wayland** (Fedora). macOS runs the
-same code with small platform backends ([`docs/macos.md`](docs/macos.md)).
+same code with small platform backends: setup in [`README.macos.md`](README.macos.md), internals
+in [`docs/macos.md`](docs/macos.md).
 
 **Requirements on Linux:**
 - Linux with systemd: veil keeps temporary plaintext only in your login session's in-memory
