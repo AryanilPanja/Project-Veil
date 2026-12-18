@@ -19,7 +19,13 @@ from tests.unit.test_clip_commands import board as board
 from tests.unit.test_clip_commands import engine as engine
 from tests.unit.test_textcmd import imported  # noqa: F401 - pytest fixture
 from veil.clip import commands, history, messages
-from veil.clip.commands import ERROR_PLACEHOLDER, WAITING_PLACEHOLDER, Action, Outcome
+from veil.clip.commands import (
+    DENIED_PLACEHOLDER,
+    ERROR_PLACEHOLDER,
+    WAITING_PLACEHOLDER,
+    Action,
+    Outcome,
+)
 from veil.clip.history import (
     INTERFACE,
     OBJECT_PATH,
@@ -270,12 +276,71 @@ class TestCommands:
             commands.sanitize(board, Loader(engine), forget=spy)
         assert spy.originals == []
 
-    def test_deny_does_not_forget(self, engine):
+    def test_deny_forgets_the_original(self, engine):
         spy = Spy()
         board = FakeBoard.with_text("Jane has asthma.")
         outcome = commands.sanitize(board, Loader(engine), forget=spy)  # default asker: Deny
         assert outcome.asked == {"health": 1}
         assert outcome.skipped is commands.Skip.DENIED
+        assert outcome.history is Forget.REMOVED
+        assert spy.originals == ["Jane has asthma."]
+        # put_back: a veil placeholder first, then a clear, so only a placeholder can come back
+        assert board.writes[-1] == DENIED_PLACEHOLDER
+        assert board.text() is None
+
+    def test_deny_without_forgetter(self, engine):
+        board = FakeBoard.with_text("Jane has asthma.")
+        outcome = commands.sanitize(board, Loader(engine))
+        assert outcome.skipped is commands.Skip.DENIED
+        assert outcome.history is None
+
+    def test_deny_in_watcher_run_is_the_callers_choice(self, engine):
+        # the CLI passes no forgetter for auto runs; commands only follows what it is given
+        board = FakeBoard.with_text("Jane has asthma.")
+        assert commands.sanitize(board, Loader(engine), auto=True).history is None
+
+    def test_capture_holds_the_text_read(self, engine):
+        capture = commands.ReadCapture()
+        commands.sanitize(FakeBoard.with_text(REAL), Loader(engine), capture=capture)
+        assert capture.original == REAL
+
+    def test_capture_survives_an_error(self, engine):
+        capture = commands.ReadCapture()
+        board = FakeBoard.with_text(REAL)
+        board.fail_write = True
+        with pytest.raises(Exception):  # noqa: B017, PT011 - any error
+            commands.sanitize(board, Loader(engine), capture=capture)
+        assert capture.original == REAL
+
+
+class TestForgetAfterError:
+    def test_forgets_with_placeholder_then_clear(self):
+        board = FakeBoard.with_text(ERROR_PLACEHOLDER)
+        spy = Spy(Forget.REMOVED)
+        assert commands.forget_after_error(board, spy, REAL) is Forget.REMOVED
+        assert spy.originals == [REAL]
+        assert board.writes[-1] == ERROR_PLACEHOLDER
+        assert board.text() is None
+
+    def test_swallows_exceptions(self):
+        def broken(original, put_back):
+            raise RuntimeError(original)
+
+        board = FakeBoard.with_text(REAL)
+        assert commands.forget_after_error(board, broken, REAL) is None
+
+    def test_put_back_failure_is_swallowed(self):
+        board = FakeBoard.with_text(REAL)
+        board.fail_write = True
+        result = commands.forget_after_error(
+            board, lambda o, put_back: put_back() or Forget.FAILED, REAL
+        )
+        assert result is None
+
+    def test_nothing_to_forget(self):
+        spy = Spy()
+        assert commands.forget_after_error(None, spy, REAL) is None
+        assert commands.forget_after_error(FakeBoard(), spy, "") is None
         assert spy.originals == []
 
     def test_forget_failure_keeps_sanitized_clipboard(self, engine):
@@ -323,7 +388,121 @@ class TestMessages:
         assert_no_reals(*lines, messages.notification(self.outcome(result)).body)
 
 
+class TestDenyAndErrorMessages:
+    def denied(self, result):
+        return Outcome(Action.SANITIZE, commands.Skip.DENIED, asked={"health": 1}, history=result)
+
+    def test_deny_reports_removed(self):
+        outcome = self.denied(Forget.REMOVED)
+        assert "veil: original removed from the clipboard history (Klipper)" in (
+            messages.stderr_lines(outcome)
+        )
+        assert messages.notification(outcome).body.endswith(
+            "Original removed from Klipper's history."
+        )
+
+    def test_deny_failure_warns_and_notifies_when_auto(self):
+        outcome = self.denied(Forget.FAILED)
+        assert any(
+            "may still be in the clipboard history" in x for x in messages.stderr_lines(outcome)
+        )
+        assert "may still be in Klipper's history" in messages.notification(outcome).body
+
+    @pytest.mark.parametrize("result", [Forget.NOT_FOUND, Forget.NOT_RUNNING, None])
+    def test_deny_silent(self, result):
+        assert messages.stderr_lines(self.denied(result)) == messages.stderr_lines(
+            self.denied(None)
+        )
+        assert messages.notification(self.denied(result)) == messages.notification(
+            self.denied(None)
+        )
+
+    @pytest.mark.parametrize("result", list(Forget))
+    def test_error_messages_are_value_free(self, result):
+        line = messages.error_line(commands.Scrub.CLEARED, result)
+        note = messages.error_notification("x", commands.Scrub.CLEARED, result)
+        assert_no_reals(line, note.body)
+
+    def test_error_reports_history(self):
+        assert "original removed from the clipboard history" in messages.error_line(
+            commands.Scrub.CLEARED, Forget.REMOVED
+        )
+        assert (
+            "may still be in Klipper's history"
+            in messages.error_notification("x", commands.Scrub.CLEARED, Forget.FAILED).body
+        )
+        assert messages.error_line(commands.Scrub.CLEARED, Forget.NOT_FOUND) == messages.error_line(
+            commands.Scrub.CLEARED
+        )
+
+
 class TestCli:
+    @pytest.mark.usefixtures("imported")
+    def test_deny_forgets(self, board, capsys, clip_history):
+        board.offers[Selection.CLIPBOARD] = {"text/plain": b"Jane has asthma."}
+        clip_history.result = Forget.REMOVED
+        code, _, err = run(capsys, "sanitize")
+        assert code == ExitCode.OK
+        assert clip_history.originals == ["Jane has asthma."]
+        assert "original removed from the clipboard history" in err
+
+    @pytest.mark.usefixtures("imported")
+    def test_error_forgets_the_captured_original(self, board, capsys, clip_history, monkeypatch):
+        from veil.engine import load as engine_load
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(engine_load, "load_engine", broken)
+        board.offers[Selection.CLIPBOARD] = {"text/plain": REAL.encode()}
+        clip_history.result = Forget.REMOVED
+        code, _, err = run(capsys, "sanitize")
+        assert code == ExitCode.INTERNAL
+        assert clip_history.originals == [REAL]
+        assert "original removed from the clipboard history" in err
+        assert_no_reals(err)
+
+    @pytest.mark.usefixtures("imported")
+    def test_watcher_never_forgets(self, board, capsys, clip_history, monkeypatch):
+        from veil import cli
+        from veil.engine import load as engine_load
+
+        board.offers[Selection.CLIPBOARD] = {"text/plain": b"Jane has asthma."}
+        cli.sanitize_auto(no_notify=True)  # Deny
+        assert board.text() is None
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(engine_load, "load_engine", broken)
+        board.offers[Selection.CLIPBOARD] = {"text/plain": REAL.encode()}
+        assert cli.sanitize_auto(no_notify=True) == ExitCode.INTERNAL
+        assert clip_history.calls == 0
+
+    @pytest.mark.usefixtures("imported")
+    def test_error_without_text_does_not_forget(self, board, capsys, clip_history, monkeypatch):
+        from veil.engine import load as engine_load
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(engine_load, "load_engine", broken)
+        board.offers[Selection.CLIPBOARD] = {}
+        run(capsys, "sanitize")
+        assert clip_history.originals == []
+
+    @pytest.mark.usefixtures("imported")
+    def test_restore_error_never_forgets(self, board, capsys, clip_history, monkeypatch):
+        from veil.engine import load as engine_load
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(engine_load, "load_engine", broken)
+        board.offers[Selection.CLIPBOARD] = {"text/plain": FAKE.encode()}
+        run(capsys, "restore")
+        assert clip_history.calls == 0
+
     @pytest.mark.usefixtures("imported")
     def test_sanitize_forgets(self, board, capsys, clip_history):
         board.offers[Selection.CLIPBOARD] = {"text/plain": REAL.encode()}
@@ -394,6 +573,24 @@ def service(private_bus):
         yield start
 
 
+class KlipperBoard(FakeBoard):
+    """A clipboard that Klipper watches: every write lands in the history, and a clear puts the
+    newest history entry back ("prevent empty clipboard")."""
+
+    def __init__(self, store: FakeHistory, text: str) -> None:
+        super().__init__({"text/plain": text.encode()})
+        self.store = store
+
+    def write_text(self, text):
+        super().write_text(text)
+        self.store.add(text)
+
+    def clear(self, selection):
+        super().clear(selection)
+        if self.store.items:
+            super().write_text(self.store.items[0])
+
+
 class TestJeepneyBus:
     def test_rebuild_over_dbus(self, private_bus, service):
         svc = service([FAKE, REAL, "জেন দো নয় 🙂", IMAGE, "oldest"])
@@ -404,6 +601,37 @@ class TestJeepneyBus:
         finally:
             bus.close()
         assert svc.store.items == [FAKE, "জেন দো নয় 🙂", "oldest"]
+
+    def test_deny_over_dbus(self, private_bus, service, engine):
+        svc = service([FAKE, "Jane has asthma.", "oldest"])
+        board = KlipperBoard(svc.store, "Jane has asthma.")
+        bus = JeepneyBus(private_bus)
+        try:
+            outcome = commands.sanitize(
+                board, Loader(engine), forget=lambda o, put_back: forget(bus, o, put_back)
+            )
+        finally:
+            bus.close()
+        assert outcome.skipped is commands.Skip.DENIED
+        assert outcome.history is Forget.REMOVED
+        assert not any("asthma" in item for item in svc.store.items)
+        # "prevent empty clipboard" re-added the newest history entry: never the original
+        assert board.text() in (None, DENIED_PLACEHOLDER)
+
+    def test_error_over_dbus(self, private_bus, service):
+        svc = service([REAL, "oldest"])
+        board = KlipperBoard(svc.store, REAL)
+        bus = JeepneyBus(private_bus)
+        try:
+            result = commands.forget_after_error(
+                board, lambda o, put_back: forget(bus, o, put_back), REAL
+            )
+        finally:
+            bus.close()
+        assert result is Forget.REMOVED
+        assert not any(same(item, REAL) for item in svc.store.items)
+        assert svc.store.items[1:] == ["oldest"]
+        assert board.text() in (None, ERROR_PLACEHOLDER)
 
     def test_not_running(self, private_bus):
         bus = JeepneyBus(private_bus)

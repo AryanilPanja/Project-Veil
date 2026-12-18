@@ -21,8 +21,9 @@ terms with policy GENERALIZE are always replaced by their phrase; ASK terms trig
 - Allow: sent as is; Generalize: replaced by the phrase; Deny (or no answer): clipboard cleared.
 Generalizing happens before translation, so the phrase is translated like any other text.
 
-After a successful write, the original is removed from KDE's clipboard history (M2.6,
-`history.py`); best effort, reported in the Outcome, never an error.
+After a successful write, or after a Deny or an error (#39), the original is removed from
+KDE's clipboard history (M2.6, `history.py`); best effort, reported in the Outcome, never an
+error.
 
 Forward output that newly contains a `never_reverse` phrase gets a count-only warning (#34):
 restore will leave that phrase alone. The warning never blocks or changes the sanitized text.
@@ -50,6 +51,7 @@ EngineLoader = Callable[[], Engine]
 
 WAITING_PLACEHOLDER = "[veil: waiting for your answer about a sensitive detail]"
 ERROR_PLACEHOLDER = "[veil: error, nothing to paste. Copy the text again and retry]"
+DENIED_PLACEHOLDER = "[veil: withheld, nothing to paste]"
 
 
 class Action(Enum):
@@ -105,6 +107,14 @@ class Outcome:
         return sum(self.replaced.values())
 
 
+@dataclass
+class ReadCapture:
+    """Holds the text `_forward` read, so the CLI can still forget it from the clipboard
+    history if the command then fails (the CLI never sees the text otherwise)."""
+
+    original: str | None = None
+
+
 class Scrub(Enum):
     """What fail_closed managed to do."""
 
@@ -120,17 +130,27 @@ def sanitize(
     forget: Forgetter | None = None,
     *,
     auto: bool = False,
+    capture: ReadCapture | None = None,
 ) -> Outcome:
     """`auto`: run by the copy watcher after every clipboard change (ADR-0031): veil's own
     writes are skipped before anything is decrypted, and a plain-text clipboard that sanitizing
     wouldn't change isn't rewritten (so the watcher never loops on its own result)."""
-    return _forward(board, load, Selection.CLIPBOARD, Action.SANITIZE, ask, forget, auto=auto)
+    return _forward(
+        board, load, Selection.CLIPBOARD, Action.SANITIZE, ask, forget, auto=auto, capture=capture
+    )
 
 
 def from_selection(
-    board: Clipboard, load: EngineLoader, ask: Asker = deny_all, forget: Forgetter | None = None
+    board: Clipboard,
+    load: EngineLoader,
+    ask: Asker = deny_all,
+    forget: Forgetter | None = None,
+    *,
+    capture: ReadCapture | None = None,
 ) -> Outcome:
-    return _forward(board, load, Selection.PRIMARY, Action.FROM_SELECTION, ask, forget)
+    return _forward(
+        board, load, Selection.PRIMARY, Action.FROM_SELECTION, ask, forget, capture=capture
+    )
 
 
 def restore(board: Clipboard, load: EngineLoader) -> Outcome:
@@ -158,9 +178,12 @@ def _forward(
     forget: Forgetter | None,
     *,
     auto: bool = False,
+    capture: ReadCapture | None = None,
 ) -> Outcome:
     content = board.read(source)
     STAGES.mark("read")
+    if capture is not None:
+        capture.original = content.text
     skipped = _skip(content, source, action)
     if skipped is not None:
         return Outcome(action, skipped)
@@ -196,7 +219,13 @@ def _forward(
         decision = ask(asked, engine.lexicon.ask_timeout_seconds)
         if decision is Decision.DENY:
             board.clear(Selection.CLIPBOARD)
-            return Outcome(action, Skip.DENIED, asked=asked, decision=decision)
+            history = None
+            if forget is not None:
+                # The original is still in the history: drop it. Klipper's "prevent empty
+                # clipboard" must only be able to put a placeholder back after the clear.
+                history = forget(content.text or "", _scrubber(board, DENIED_PLACEHOLDER))
+                STAGES.mark("history")
+            return Outcome(action, Skip.DENIED, asked=asked, decision=decision, history=history)
         if decision is Decision.GENERALIZE:
             to_generalize += to_ask
     if to_generalize:
@@ -242,6 +271,28 @@ def fail_closed(board: Clipboard | None) -> Scrub:
         # back: only a clear after a placeholder counts as cleared (sweep 2026-10-26).
         return Scrub.CLEARED if replaced else Scrub.FAILED
     return Scrub.REPLACED if replaced else Scrub.FAILED
+
+
+def forget_after_error(board: Clipboard | None, forget: Forgetter, original: str) -> Forget | None:
+    """After an error: remove the original from the clipboard history too, ending on the same
+    placeholder-then-clear state as `fail_closed`. Never raises; None when it can't be tried."""
+    if board is None or not original:
+        return None
+    try:
+        return forget(original, _scrubber(board, ERROR_PLACEHOLDER))
+    except Exception:  # noqa: BLE001 - best effort, the clipboard is already scrubbed
+        return None
+
+
+def _scrubber(board: Clipboard, placeholder: str) -> Callable[[], None]:
+    """The history rebuild's `put_back` for a clipboard that must hold nothing real: a veil
+    placeholder first, then a clear (see `fail_closed` for why in that order)."""
+
+    def put_back() -> None:
+        board.write_text(placeholder)
+        board.clear(Selection.CLIPBOARD)
+
+    return put_back
 
 
 def _attempt(step: Callable[..., None], *args: object) -> bool:
