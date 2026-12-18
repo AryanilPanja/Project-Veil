@@ -293,6 +293,26 @@ def build_parser() -> argparse.ArgumentParser:
         "--project", type=Path, default=None, metavar="DIR", help="project directory (default: cwd)"
     )
 
+    project_help = "one project only (default: every project, through your Claude user settings)"
+    ag_telemetry = ag_commands.add_parser(
+        "telemetry",
+        help="turn Claude Code's telemetry, error reports and feedback uploads off or on",
+        description="Claude Code sends usage metrics, error reports and (on request) "
+        "transcripts to Anthropic and its vendors. `off` turns that off for every project, "
+        "or for one with --project; `on` undoes exactly what `off` changed.",
+    )
+    tel_commands = ag_telemetry.add_subparsers(dest="telemetry_command", metavar="ACTION")
+    tel_off = tel_commands.add_parser("off", help="turn telemetry off")
+    tel_off.add_argument("--project", type=Path, default=None, metavar="DIR", help=project_help)
+    tel_on = tel_commands.add_parser("on", help="undo `telemetry off`")
+    tel_on.add_argument("--project", type=Path, default=None, metavar="DIR", help=project_help)
+    tel_status = tel_commands.add_parser(
+        "status", help="show each settings layer and what Claude Code sends"
+    )
+    tel_status.add_argument(
+        "--project", type=Path, default=None, metavar="DIR", help="project directory (default: cwd)"
+    )
+
     ag_hook = ag_commands.add_parser(
         "hook", help="Claude Code hook entry points (pre, post, stop, session-start)"
     )
@@ -394,6 +414,24 @@ def run(argv: Sequence[str] | None) -> int:
     return int(ExitCode.OK)
 
 
+def _telemetry_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    from veil.agentguard import telemetry
+
+    if args.telemetry_command == "off":
+        if args.project is not None:
+            return telemetry.off_in_project(args.project)
+        return telemetry.off_everywhere()
+    if args.telemetry_command == "on":
+        if args.project is not None:
+            return telemetry.on_in_project(args.project)
+        return telemetry.on_everywhere()
+    if args.telemetry_command == "status":
+        project = args.project if args.project is not None else Path.cwd()
+        return telemetry.status(project, dict(os.environ))
+    parser.parse_args(["agent-guard", "telemetry", "--help"])
+    return int(ExitCode.USAGE)
+
+
 def _agent_guard_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.agent_guard_command == "install":
         from veil.agentguard.install import install_settings
@@ -411,6 +449,8 @@ def _agent_guard_command(args: argparse.Namespace, parser: argparse.ArgumentPars
 
         project = args.project if args.project is not None else Path.cwd()
         return uninstall_settings(project)
+    if args.agent_guard_command == "telemetry":
+        return _telemetry_command(args, parser)
     if args.agent_guard_command == "hook":
         if args.hook_command == "pre":
             from veil.agentguard.hook import run_pre
