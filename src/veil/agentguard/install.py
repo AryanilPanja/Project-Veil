@@ -444,17 +444,7 @@ def install_settings(
     old_manifest = _read_manifest(manifest_path) or {}
     plan = _merge_plans(old_manifest, _plan_changes(existing, template))
     manifest = {"version": 1, **plan, "notice": notice or bool(old_manifest.get("notice"))}
-    fsutil.atomic_write(
-        settings_path,
-        rendered.encode("utf-8"),
-        what="the Claude settings file",
-        backup=True,
-    )
-    fsutil.atomic_write(
-        manifest_path,
-        (json.dumps(manifest, indent=2) + "\n").encode("utf-8"),
-        what="the agent-guard install manifest",
-    )
+    write_with_manifest(settings_path, merged, manifest_path, manifest)
     if notice:
         _upsert_notice_blocks(project_dir)
     if env_only:
@@ -465,6 +455,39 @@ def install_settings(
     if not notice:
         ui.out("veil agent-guard: CLAUDE.md and AGENTS.md left alone (add --notice to write them)")
     return int(ExitCode.OK)
+
+
+def write_with_manifest(
+    settings_path: Path,
+    settings: dict[str, Any],
+    manifest_path: Path,
+    manifest: dict[str, Any],
+) -> None:
+    """Write the manifest first, then the settings it describes.
+
+    If the settings write fails, the previous manifest is put back (or the new one removed),
+    so the record never claims a change that did not happen. If the manifest write fails,
+    the settings are left as they were."""
+    try:
+        previous = manifest_path.read_bytes() if manifest_path.is_file() else None
+    except OSError as exc:
+        raise StorageError("cannot read the agent-guard install manifest") from exc
+    fsutil.atomic_write(
+        manifest_path,
+        (json.dumps(manifest, indent=2) + "\n").encode("utf-8"),
+        what="the agent-guard install manifest",
+    )
+    try:
+        write_settings(settings_path, settings)
+    except BaseException:
+        with contextlib.suppress(OSError, VeilError):
+            if previous is None:
+                manifest_path.unlink(missing_ok=True)
+            else:
+                fsutil.atomic_write(
+                    manifest_path, previous, what="the agent-guard install manifest"
+                )
+        raise
 
 
 def write_settings(path: Path, settings: dict[str, Any]) -> None:

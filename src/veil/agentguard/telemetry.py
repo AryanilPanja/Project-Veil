@@ -25,6 +25,7 @@ from veil.agentguard.install import (
     install_settings,
     load_template,
     write_settings,
+    write_with_manifest,
 )
 from veil.errors import StorageError, UnsafeEnvironment
 from veil.exitcodes import ExitCode
@@ -73,9 +74,12 @@ def off_everywhere() -> int:
     plan = _merge_plans(_read_manifest(manifest_path) or {}, _plan_changes(existing, template))
     merged = _deep_merge(existing, template)
     if merged != existing:
-        write_settings(settings_path, merged)
-    _write_manifest(manifest_path, plan)
-    ui.out(f"veil agent-guard: telemetry turned off for every project ({settings_path})")
+        write_with_manifest(settings_path, merged, manifest_path, {"version": 1, **plan})
+    else:
+        _write_manifest(manifest_path, plan)
+    ui.out(
+        "veil agent-guard: telemetry turned off for every project, in Claude Code's user settings"
+    )
     return int(ExitCode.OK)
 
 
@@ -162,9 +166,9 @@ def status(project_dir: Path, environ: dict[str, str]) -> int:
     paths = (user_path, project_path, local_path)
     layers = [doctor.read_settings(path) for path in paths]
     labels = ("every project", "this project", "this project (local)")
-    ui.out(f"Claude Code telemetry for {project_dir.resolve()}")
-    for label, path, layer in zip(labels, paths, layers, strict=True):
-        ui.out(f"  {label:<22} {_describe(_env_of(layer)):<50} {path}")
+    ui.out("Claude Code telemetry, by settings layer:")
+    for label, layer in zip(labels, layers, strict=True):
+        ui.out(f"  {label:<22} {_describe(_env_of(layer))}")
     shell = {
         k: v for k, v in environ.items() if k in doctor.OPT_OUTS or k == doctor.ALL_TRAFFIC_OFF
     }

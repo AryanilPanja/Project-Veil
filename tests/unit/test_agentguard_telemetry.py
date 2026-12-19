@@ -7,7 +7,7 @@ import pytest
 from veil import cli
 from veil.agentguard import doctor, telemetry
 from veil.agentguard import install as install_mod
-from veil.errors import UnsafeEnvironment, VeilError
+from veil.errors import StorageError, UnsafeEnvironment, VeilError
 from veil.exitcodes import ExitCode
 
 ALL_OFF = doctor.ALL_TRAFFIC_OFF
@@ -93,6 +93,100 @@ def test_telemetry_off_twice_keeps_the_first_recorded_previous_value(claude_home
     assert _read(user_settings) == {"env": {"DISABLE_TELEMETRY": "0"}}
 
 
+@pytest.mark.parametrize("content", ['{"env": ', "[1, 2]", '"just a string"'])
+def test_telemetry_off_refuses_malformed_user_settings(claude_home, content):
+    claude_home.mkdir()
+    user_settings = claude_home / "settings.json"
+    user_settings.write_text(content, encoding="utf-8")
+    before = user_settings.read_bytes()
+    with pytest.raises(VeilError) as caught:
+        telemetry.off_everywhere()
+    assert "settings.json" in str(caught.value)
+    assert user_settings.read_bytes() == before
+    assert not (claude_home / telemetry.USER_MANIFEST_NAME).exists()
+
+
+def test_telemetry_off_refuses_a_symlinked_settings_file(tmp_path, claude_home):
+    claude_home.mkdir()
+    target = tmp_path / "real-settings.json"
+    target.write_text('{"model": "opus"}', encoding="utf-8")
+    link = claude_home / "settings.json"
+    link.symlink_to(target)
+    with pytest.raises(UnsafeEnvironment):
+        telemetry.off_everywhere()
+    assert link.is_symlink()
+    assert target.read_text(encoding="utf-8") == '{"model": "opus"}'
+    assert not (claude_home / telemetry.USER_MANIFEST_NAME).exists()
+
+
+def _fail_settings_write(monkeypatch):
+    def boom(_path, _settings):
+        raise StorageError("disk full")
+
+    monkeypatch.setattr(install_mod, "write_settings", boom)
+
+
+def _fail_manifest_write(monkeypatch):
+    real = install_mod.fsutil.atomic_write
+
+    def maybe_boom(path, data, **kwargs):
+        if path.name in (install_mod.MANIFEST_NAME, telemetry.USER_MANIFEST_NAME):
+            raise StorageError("disk full")
+        return real(path, data, **kwargs)
+
+    monkeypatch.setattr(install_mod.fsutil, "atomic_write", maybe_boom)
+
+
+def test_telemetry_off_failed_manifest_write_leaves_settings_alone(claude_home, monkeypatch):
+    claude_home.mkdir()
+    user_settings = claude_home / "settings.json"
+    user_settings.write_text('{"model": "opus"}', encoding="utf-8")
+    _fail_manifest_write(monkeypatch)
+    with pytest.raises(StorageError):
+        telemetry.off_everywhere()
+    assert user_settings.read_text(encoding="utf-8") == '{"model": "opus"}'
+
+
+def test_telemetry_off_failed_settings_write_drops_the_new_manifest(claude_home, monkeypatch):
+    _fail_settings_write(monkeypatch)
+    with pytest.raises(StorageError):
+        telemetry.off_everywhere()
+    assert not (claude_home / telemetry.USER_MANIFEST_NAME).exists()
+
+
+def test_telemetry_off_failed_settings_write_restores_the_old_manifest(claude_home, monkeypatch):
+    claude_home.mkdir()
+    (claude_home / "settings.json").write_text('{"env": {"DISABLE_TELEMETRY": "0"}}')
+    telemetry.off_everywhere()
+    manifest = claude_home / telemetry.USER_MANIFEST_NAME
+    before = manifest.read_bytes()
+    (claude_home / "settings.json").write_text('{"env": {"DISABLE_TELEMETRY": "0"}}')
+    _fail_settings_write(monkeypatch)
+    with pytest.raises(StorageError):
+        telemetry.off_everywhere()
+    assert manifest.read_bytes() == before
+
+
+def test_telemetry_off_project_failed_settings_write_leaves_no_manifest(tmp_path, monkeypatch):
+    _fail_settings_write(monkeypatch)
+    with pytest.raises(StorageError):
+        telemetry.off_in_project(tmp_path)
+    assert not (tmp_path / ".claude" / install_mod.MANIFEST_NAME).exists()
+    assert not (tmp_path / ".claude" / "settings.json").exists()
+
+
+def test_telemetry_output_names_no_home_or_project_path(tmp_path, claude_home, capsys):
+    telemetry.off_everywhere()
+    telemetry.status(tmp_path, {})
+    telemetry.on_everywhere()
+    telemetry.off_in_project(tmp_path)
+    telemetry.on_in_project(tmp_path)
+    out = capsys.readouterr().out
+    assert str(tmp_path) not in out
+    assert str(claude_home) not in out
+    assert "claude-home" not in out
+
+
 def test_telemetry_on_without_a_manifest_changes_nothing(claude_home, capsys):
     claude_home.mkdir()
     user_settings = claude_home / "settings.json"
@@ -162,7 +256,7 @@ def test_status_is_clean_after_telemetry_off(tmp_path, claude_home, capsys):
     capsys.readouterr()
     assert cli.main(["agent-guard", "telemetry", "status", "--project", str(tmp_path)]) == 0
     out = capsys.readouterr().out
-    assert "every project          off " in out
+    assert "every project          off\n" in out
 
 
 def test_status_names_a_partial_layer(tmp_path, claude_home, capsys):
