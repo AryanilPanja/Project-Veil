@@ -8,8 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from veil import ramdisk
+from veil import paths, ramdisk
+from veil.crypto.keystore import KeyStore
 from veil.errors import UnsafeEnvironment
+from veil.exitcodes import ExitCode
+from veil.persona.status import persona_status
+from veil.persona.store import PersonaStore
 
 real = pytest.mark.skipif(
     sys.platform != "darwin" or os.environ.get("VEIL_TEST_RAMDISK") != "1",
@@ -82,7 +86,6 @@ def _no_proc(_path):
 
 
 def test_runtime_dir_twice_runs_no_subprocess(temp_dir, monkeypatch):
-    from veil import paths
 
     tools = FakeTools(temp_dir / "veil-runtime", mounted=True)
     (temp_dir / "veil-runtime").mkdir(mode=0o700)
@@ -94,6 +97,84 @@ def test_runtime_dir_twice_runs_no_subprocess(temp_dir, monkeypatch):
     assert first > 0
     assert paths.runtime_dir(_no_proc) == temp_dir / "veil-runtime" / "veil"
     assert len(tools.calls) == first
+
+
+def _only_looked(tools):
+    return {c[0] for c in tools.calls} <= {ramdisk.MOUNT, ramdisk.HDIUTIL}
+
+
+@pytest.fixture
+def status_on_mac(temp_dir, tmp_path, monkeypatch, capsys):
+    """`persona status` as on a Mac, with fake tools; creating a disk fails the test."""
+
+    def forbidden(*_a, **_k):
+        raise AssertionError("persona status tried to create or mount the RAM disk")
+
+    monkeypatch.setattr(ramdisk, "ensure", forbidden)
+    monkeypatch.setattr(ramdisk, "_create", forbidden)
+    monkeypatch.setattr(paths.sys, "platform", "darwin")
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+
+    def run(tools):
+        monkeypatch.setattr(ramdisk, "_run", tools)
+        config = tmp_path / "config"
+        code = persona_status(KeyStore(config), PersonaStore(config), _no_proc)
+        return code, capsys.readouterr().out
+
+    return run
+
+
+@pytest.mark.parametrize("xdg", [False, True])
+def test_status_does_not_mount(temp_dir, status_on_mac, monkeypatch, xdg):
+    if xdg:  # set, but macOS has no /proc: the other road to the RAM disk
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(temp_dir))
+    tools = FakeTools(temp_dir / "veil-runtime")
+    code, out = status_on_mac(tools)
+    assert code == ExitCode.OK
+    assert "runtime dir: not mounted" in out
+    assert tools.calls
+    assert _only_looked(tools)
+    assert not (temp_dir / "veil-runtime").exists()
+
+
+def test_status_reports_a_mounted_disk(temp_dir, status_on_mac):
+    (temp_dir / "veil-runtime").mkdir(mode=0o700)
+    tools = FakeTools(temp_dir / "veil-runtime", mounted=True)
+    code, out = status_on_mac(tools)
+    assert code == ExitCode.OK
+    assert "runtime dir: ok" in out
+    assert _only_looked(tools)
+
+
+@pytest.mark.parametrize("problem", ["disk-backed", "symlink"])
+def test_status_fails_where_edit_would_refuse(temp_dir, status_on_mac, problem):
+    point = temp_dir / "veil-runtime"
+    if problem == "symlink":
+        point.symlink_to(temp_dir)
+        tools = FakeTools(point)
+    else:
+        point.mkdir(mode=0o700)
+        tools = FakeTools(point, image="disk.dmg", mounted=True)
+    code, out = status_on_mac(tools)
+    assert code == ExitCode.UNSAFE_ENVIRONMENT
+    assert "runtime dir: FAILED" in out
+    assert _only_looked(tools)
+
+
+def test_status_on_linux_checks_mountinfo_only(temp_dir, tmp_path, monkeypatch, capsys):
+    base = tmp_path / "run"
+    base.mkdir(mode=0o700)
+    mountinfo = f"1 0 0:1 / / rw - ext4 x rw\n2 1 0:2 / {base.resolve()} rw - tmpfs t rw\n"
+    files = {"/proc/self/mountinfo": mountinfo, "/proc/swaps": "header\n"}
+    tools = FakeTools(temp_dir / "veil-runtime")
+    monkeypatch.setattr(ramdisk, "_run", tools)
+    monkeypatch.setattr(paths.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(base))
+    assert paths.runtime_ready(files.__getitem__) is True
+    config = tmp_path / "config"
+    assert persona_status(KeyStore(config), PersonaStore(config), files.__getitem__) == ExitCode.OK
+    assert "runtime dir: ok" in capsys.readouterr().out
+    assert tools.calls == []
 
 
 def test_changed_identity_triggers_a_full_check(temp_dir, monkeypatch):

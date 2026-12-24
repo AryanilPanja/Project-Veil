@@ -5,7 +5,8 @@ Checks, each printed as one line:
 - key: keyring or passphrase mode, or not set up;
 - unlock: in keyring mode, does the key load, match recipient.txt and open the store (with a
   valid canary)? Passphrase mode is skipped: it would need a prompt;
-- runtime dir: is there a safe in-memory place for `veil persona edit`?
+- runtime dir: is there a safe in-memory place for `veil persona edit`? Looked at only: on macOS
+  an unmounted RAM disk is reported as such (not a failure) and is not created;
 - swap: could memory reach disk unencrypted? (a warning, never a failure)
 
 Exit code: 0 if everything that can be checked is fine, otherwise the code of the first failure.
@@ -51,8 +52,10 @@ def persona_status(
             failures.append(error.exit_code)
 
     try:
-        paths.runtime_base(read)
-        ui.out("runtime dir: ok (private, in memory)")
+        if paths.runtime_ready(read):
+            ui.out("runtime dir: ok (private, in memory)")
+        else:
+            ui.out("runtime dir: not mounted (`veil persona edit` makes the RAM disk when needed)")
     except VeilError as error:
         ui.out(f"runtime dir: FAILED: {error.safe_message}")
         failures.append(error.exit_code)
