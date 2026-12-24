@@ -123,4 +123,3 @@ Changes in the veil-macos fork of Project Veil by Aryanil Panja.
   `ui.report_error`.
 - CI: the macOS job runs the dependency audit; `pytest-timeout` is dropped; `uv.lock` is
   regenerated with uv 0.12.24.
-
