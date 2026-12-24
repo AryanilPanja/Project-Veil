@@ -76,5 +76,9 @@ class ClipboardError(VeilError):
     exit_code = ExitCode.CLIPBOARD
 
 
+class ClipboardTimeoutError(ClipboardError):
+    """The app that owns the clipboard didn't hand over its data in time."""
+
+
 class ImageError(ClipboardError):
     """An image on the clipboard is malformed or exceeds the size limit."""

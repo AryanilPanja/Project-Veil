@@ -11,11 +11,25 @@ Spotlight history) honour by not storing the entry, so veil's output stays out o
 
 macOS has no primary selection: `Selection.PRIMARY` reads as empty. Errors carry a fixed message,
 never clipboard text.
+
+`stringForType:` and `dataForType:` ask the owning app for data it provides lazily, and have no
+timeout. Every read therefore runs on a worker thread that is given READ_TIMEOUT_SECONDS. A hung
+thread is abandoned and the read raises ClipboardTimeoutError, on which every caller fails closed,
+the restore key included. A later copy
+(a new change count) gets a new thread, up to MAX_STUCK_READERS stuck at once. At that cap, or
+for the change count a thread is already stuck on, the read raises at once. While any thread is
+stuck an empty pasteboard reads as empty without one (listing the types asks no app).
+
+Calls that ask no app for data run without a bound: `changeCount` and `types` (also on the main
+thread while a reader is stuck), and the scrub, which sends only `clearContents` and
+`setString:forType:` (tests assert this with a fake runtime). That a stuck owner blocks none of
+the four was checked by hand, once, on a private named pasteboard with a lazy provider.
 """
 
 import ctypes
 import functools
 import sys
+import threading
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -34,7 +48,7 @@ from veil.clip.io import (
     pick_rich,
     plain_only,
 )
-from veil.errors import ClipboardError, ImageError
+from veil.errors import ClipboardError, ClipboardTimeoutError, ImageError
 
 _LIBOBJC = "/usr/lib/libobjc.A.dylib"
 _APPKIT = "/System/Library/Frameworks/AppKit.framework/AppKit"
@@ -48,6 +62,8 @@ _CF_NUMBER_SINT32 = 3
 # bytes can declare billions of pixels, and a watcher killed for memory never fails closed.
 MAX_IMAGE_PIXELS = 100_000_000
 MAX_IMAGE_SIDE = 32768
+READ_TIMEOUT_SECONDS = 2.0
+MAX_STUCK_READERS = 3
 
 CONCEALED = "org.nspasteboard.ConcealedType"
 TRANSIENT = "org.nspasteboard.TransientType"
@@ -323,6 +339,74 @@ def _pool():
         objc.objc_autoreleasePoolPop(token)
 
 
+# Abandoned readers that may still be blocked, each with the change count it was started for.
+_stuck: list[tuple[threading.Thread, int]] = []
+_NO_ANSWER = "the app that owns the clipboard did not answer in time"
+_STILL_STUCK = "an app that stopped answering is still holding a clipboard read; quit that app"
+
+
+def _reader_stuck() -> bool:
+    _stuck[:] = [(thread, count) for thread, count in _stuck if thread.is_alive()]
+    return bool(_stuck)
+
+
+@functools.cache
+def _cocoa_multithreaded() -> None:
+    """Apple asks for one NSThread to be started before Cocoa is used from a plain pthread."""
+    with _pool():
+        ns_thread = _class("NSThread")
+        if _msg(ns_thread, "isMultiThreaded", restype=ctypes.c_bool):
+            return
+        thread = _msg(_msg(ns_thread, "alloc"), "init")  # no target: it ends at once
+        _msg(thread, "start", restype=None)
+        _msg(thread, "release", restype=None)
+
+
+def _bounded[T](fetch: Callable[[], T], seen: list[int]) -> T:
+    """`fetch()` on a worker thread with its own autorelease pool, or ClipboardError.
+
+    `fetch` must return Python objects only: an autoreleased object dies with the pool.
+    `seen` holds the pasteboard's change count; `fetch` updates it right before it asks for
+    data, so a timeout is recorded against the content the thread is stuck on. A result that
+    arrives after the timeout is dropped."""
+    if _reader_stuck() and (
+        len(_stuck) >= MAX_STUCK_READERS or any(count == seen[0] for _, count in _stuck)
+    ):
+        raise ClipboardTimeoutError(_STILL_STUCK)
+    lock = threading.Lock()
+    finished = threading.Event()
+    done: list[tuple[bool, Any]] = []
+    abandoned = False
+
+    def store(ok: bool, value: Any) -> None:
+        with lock:
+            if not abandoned:
+                done.append((ok, value))
+                finished.set()
+
+    def work() -> None:
+        try:
+            with _pool():
+                store(True, fetch())
+        except BaseException as error:  # noqa: BLE001 - re-raised in the caller
+            store(False, error)
+
+    # Daemon: a read that never returns must not keep the process alive.
+    worker = threading.Thread(target=work, name="veil-pasteboard-read", daemon=True)
+    _cocoa_multithreaded()
+    worker.start()
+    answered = finished.wait(READ_TIMEOUT_SECONDS)
+    if not answered:
+        with lock:
+            abandoned = True
+        _stuck.append((worker, seen[0]))
+        raise ClipboardTimeoutError(_NO_ANSWER)
+    ok, value = done[0]
+    if not ok:
+        raise value
+    return value
+
+
 def _pasteboard() -> int:
     board = _msg(_class("NSPasteboard"), "generalPasteboard")
     if not board:
@@ -442,7 +526,11 @@ def _written_by_veil(board: int) -> bool:
 def change_count() -> int:
     """The general pasteboard's change counter: it moves on every copy. About 1 us per call."""
     with _pool():
-        return int(_msg(_pasteboard(), "changeCount", restype=ctypes.c_long))
+        return _change_count(_pasteboard())
+
+
+def _change_count(board: int) -> int:
+    return int(_msg(board, "changeCount", restype=ctypes.c_long))
 
 
 class PasteboardClipboard:
@@ -455,91 +543,106 @@ class PasteboardClipboard:
     def read(self, selection: Selection = Selection.CLIPBOARD) -> ClipContent:
         if selection is Selection.PRIMARY:
             return ClipContent(Kind.EMPTY)  # macOS has no primary selection
+        if _reader_stuck():
+            # The scrub after a timeout moves the change counter. Reading its empty result
+            # must succeed even at the cap, or the watcher would scrub again on every poll.
+            with _pool():
+                if not _types(_pasteboard()):
+                    return ClipContent(Kind.EMPTY)
+        seen = [change_count()]
+        fetched = _bounded(functools.partial(self._fetch, seen), seen)
+        # Conversion needs no pasteboard, so a large image doesn't count against the timeout.
+        if isinstance(fetched, ClipContent):
+            return fetched
         with _pool():
-            board = _pasteboard()
-            mapped = map_types(_types(board))
-            secret = mapped.secret and not _written_by_veil(board)
-            kind, plain = classify(mapped.names)
+            return fetched()
 
-            if kind is Kind.TEXT and plain is not None:
-                ns_type = _ns_string(mapped.originals[plain])
-                text = _msg(board, "stringForType:", ns_type, argtypes=(_ptr,))
-                if not text:  # the owner changed in between, or the type has no string form
-                    return ClipContent(Kind.EMPTY)
-                size = _msg(
-                    text,
-                    "lengthOfBytesUsingEncoding:",
-                    _NSUTF8_STRING_ENCODING,
-                    restype=ctypes.c_ulong,
-                    argtypes=(ctypes.c_ulong,),
-                )
-                if size > self._limit:
-                    raise ClipboardError("the clipboard text is too large")
-                return ClipContent(
-                    Kind.TEXT,
-                    _copy_utf8(text, size),
-                    secret=secret,
-                    type_count=mapped.total,
-                    plain_only=plain_only(mapped.names),
-                )
+    def _fetch(self, seen: list[int]) -> ClipContent | Callable[[], ClipContent]:
+        """Every pasteboard access of one read: the content, or the conversion still to do."""
+        board = _pasteboard()
+        mapped = map_types(_types(board))
+        seen[0] = _change_count(board)  # a copy may have landed since the caller read it
+        secret = mapped.secret and not _written_by_veil(board)
+        kind, plain = classify(mapped.names)
 
-            if kind is Kind.IMAGE:
-                img_mime = pick_image(mapped.names)
-                if secret or img_mime is None:
-                    return ClipContent(Kind.IMAGE, secret=secret, type_count=mapped.total)
-                uti = mapped.originals[img_mime]
-                raw = _read_data(
-                    board,
-                    uti,
-                    limit=self._image_limit,
-                    too_large=ImageError(
-                        f"the clipboard image is larger than {self._image_limit} bytes"
-                    ),
-                )
-                if raw is None:
-                    return ClipContent(Kind.EMPTY)
-                if img_mime in IMAGE_MIME_TYPES:
-                    return ClipContent(
-                        Kind.IMAGE,
-                        secret=secret,
-                        type_count=mapped.total,
-                        image=raw,
-                        image_format=IMAGE_MIME_TYPES[img_mime],
-                        image_only=set(mapped.names) == {img_mime},
-                    )
-                png = _convert_to_png(raw, limit=self._image_limit)
+        if kind is Kind.TEXT and plain is not None:
+            ns_type = _ns_string(mapped.originals[plain])
+            text = _msg(board, "stringForType:", ns_type, argtypes=(_ptr,))
+            if not text:  # the owner changed in between, or the type has no string form
+                return ClipContent(Kind.EMPTY)
+            size = _msg(
+                text,
+                "lengthOfBytesUsingEncoding:",
+                _NSUTF8_STRING_ENCODING,
+                restype=ctypes.c_ulong,
+                argtypes=(ctypes.c_ulong,),
+            )
+            if size > self._limit:
+                raise ClipboardError("the clipboard text is too large")
+            return ClipContent(
+                Kind.TEXT,
+                _copy_utf8(text, size),
+                secret=secret,
+                type_count=mapped.total,
+                plain_only=plain_only(mapped.names),
+            )
+
+        if kind is Kind.IMAGE:
+            img_mime = pick_image(mapped.names)
+            if secret or img_mime is None:
+                return ClipContent(Kind.IMAGE, secret=secret, type_count=mapped.total)
+            uti = mapped.originals[img_mime]
+            raw = _read_data(
+                board,
+                uti,
+                limit=self._image_limit,
+                too_large=ImageError(
+                    f"the clipboard image is larger than {self._image_limit} bytes"
+                ),
+            )
+            if raw is None:
+                return ClipContent(Kind.EMPTY)
+            if img_mime in IMAGE_MIME_TYPES:
                 return ClipContent(
                     Kind.IMAGE,
                     secret=secret,
                     type_count=mapped.total,
-                    image=png,
-                    image_format=ImageFormat.PNG,
-                    image_converted=True,
+                    image=raw,
+                    image_format=IMAGE_MIME_TYPES[img_mime],
+                    image_only=set(mapped.names) == {img_mime},
                 )
+            return lambda: ClipContent(
+                Kind.IMAGE,
+                secret=secret,
+                type_count=mapped.total,
+                image=_convert_to_png(raw, limit=self._image_limit),
+                image_format=ImageFormat.PNG,
+                image_converted=True,
+            )
 
-            if kind is Kind.RICH_ONLY:
-                rich = pick_rich(mapped.names)
-                if secret or rich is None:
-                    return ClipContent(Kind.RICH_ONLY, secret=secret, type_count=mapped.total)
-                rich_mime, rich_fmt = rich
-                uti = mapped.originals[rich_mime]
-                raw = _read_data(
-                    board,
-                    uti,
-                    limit=self._limit,
-                    too_large=ClipboardError("the clipboard text is too large"),
-                )
-                if raw is None:
-                    return ClipContent(Kind.EMPTY)
-                return ClipContent(
-                    Kind.RICH_ONLY,
-                    richtext.to_text(raw, rich_fmt),
-                    secret=secret,
-                    type_count=mapped.total,
-                    plain_only=False,
-                )
+        if kind is Kind.RICH_ONLY:
+            rich = pick_rich(mapped.names)
+            if secret or rich is None:
+                return ClipContent(Kind.RICH_ONLY, secret=secret, type_count=mapped.total)
+            rich_mime, rich_fmt = rich
+            uti = mapped.originals[rich_mime]
+            raw = _read_data(
+                board,
+                uti,
+                limit=self._limit,
+                too_large=ClipboardError("the clipboard text is too large"),
+            )
+            if raw is None:
+                return ClipContent(Kind.EMPTY)
+            return lambda: ClipContent(
+                Kind.RICH_ONLY,
+                richtext.to_text(raw, rich_fmt),
+                secret=secret,
+                type_count=mapped.total,
+                plain_only=False,
+            )
 
-            return ClipContent(kind, secret=secret, type_count=mapped.total)
+        return ClipContent(kind, secret=secret, type_count=mapped.total)
 
     def write_text(self, text: str) -> None:
         recent.remember(text)  # before the write: the copy watcher must know it's veil's own

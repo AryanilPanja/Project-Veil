@@ -775,6 +775,7 @@ def _execute_clip(
     from veil.clip import commands, history, messages, notify
     from veil.clip.io import detect
     from veil.engine.load import load_engine
+    from veil.errors import ClipboardTimeoutError
     from veil.timing import STAGES
 
     if started is None:
@@ -807,8 +808,13 @@ def _execute_clip(
             )
     except (Exception, KeyboardInterrupt) as error:
         # Fail closed (M2.5, spec §4.4), then let `main` report the error and pick the exit code.
-        # A failed restore has nothing to protect; flipping back to fake does.
-        protect = clip_command != "restore" or capture.sanitizing
+        # A failed restore has nothing to protect; flipping back to fake does. After a read
+        # that timed out, which of the two this was is unknown, so clear.
+        protect = (
+            clip_command != "restore"
+            or capture.sanitizing
+            or isinstance(error, ClipboardTimeoutError)
+        )
         scrub = commands.fail_closed(board) if protect else None
         # The original may still be in Klipper's history (#39). Not in watcher runs (see above).
         forgotten = None

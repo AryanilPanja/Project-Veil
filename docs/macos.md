@@ -52,10 +52,22 @@ veil menubar                         # optional: menu-bar status item (veil ON /
   the system prompt, but any script run by the same interpreter reads the key without one. That
   is no stronger than the Secret Service on Linux, where any process of the same user can ask
   for the item. veil does not change the item's access list.
-- Reading the pasteboard calls `stringForType:`, which asks the app that owns the clipboard
-  for the data when it provides it lazily. An app that never answers blocks the watcher until
-  it does; there is no timeout in that call. A hung source app therefore stalls sanitizing
-  until it recovers or the clipboard changes owner.
+
+### Reads that never answer
+
+An app can provide its clipboard data lazily: macOS asks the app for it when someone reads it,
+and the calls (`stringForType:`, `dataForType:`) have no timeout. veil reads on a separate
+thread and waits 2 s.
+
+After a timeout veil replaces the clipboard with a placeholder, clears it and sends a
+notification, in the watcher and in every hotkey run. This includes the restore key: veil
+could not see whether the clipboard held fake or real text, so copy the text again. If neither
+step works, the notification says the clipboard was NOT cleared: do not paste.
+
+The stuck thread stays until the source app answers or veil exits. The next copy gets a new
+thread, so copies from other apps are sanitized as usual. The watcher keeps at most 3 stuck
+threads. With 3 stuck, it clears every new copy at once, with the same notification, until one
+of those apps answers or quits. A hotkey run is a new process and is not affected.
 
 ## Rich text and images
 

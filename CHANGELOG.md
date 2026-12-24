@@ -13,6 +13,10 @@ Changes in the veil-macos fork of Project Veil by Aryanil Panja.
   The history is rebuilt the same way, ending on a veil placeholder and a clear, so Klipper's
   "prevent empty clipboard" cannot put the original back. Watcher runs still leave the history
   alone. Messages report the result, value-free.
+- macOS: a clipboard owner that never hands over its data no longer stalls the copy watcher.
+  Reads are given 2 s; after that veil clears the clipboard and notifies, the restore key
+  included (the notification says if it could not clear it). Copies from other apps are still
+  read, until 3 reads are stuck at once.
 
 ### Added
 
