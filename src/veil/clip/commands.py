@@ -3,6 +3,7 @@
 - sanitize: CLIPBOARD plain text → forward → CLIPBOARD as `text/plain` only.
 - from-selection: PRIMARY (highlighted text) → forward → CLIPBOARD. PRIMARY is left as is.
 - restore: CLIPBOARD → reverse → CLIPBOARD. Its result holds real values (denied to agents).
+  Run again on that real text, it sanitizes it: the restore key switches back and forth (`flip`).
 
 The clipboard is read before the persona is decrypted, so an empty or image clipboard costs no
 key access. Then:
@@ -113,6 +114,7 @@ class ReadCapture:
     history if the command then fails (the CLI never sees the text otherwise)."""
 
     original: str | None = None
+    sanitizing: bool = False  # `flip` chose real → fake: an error must now fail closed
 
 
 class Scrub(Enum):
@@ -162,11 +164,54 @@ def restore(board: Clipboard, load: EngineLoader) -> Outcome:
     engine = load()
     text = content.text or ""
     out, counts = engine.reverse_counted(text)
-    residue = engine.residue(text)
+    return _write_restored(board, engine, text, out, counts)
+
+
+def flip(
+    board: Clipboard,
+    load: EngineLoader,
+    ask: Asker = deny_all,
+    forget: Forgetter | None = None,
+    *,
+    capture: ReadCapture | None = None,
+) -> Outcome:
+    """The restore key: fake → real; pressed again on the real text, real → fake.
+
+    Anything to restore is restored, as before. Only a text with nothing to restore that holds
+    real details is sanitized, with everything `sanitize` does (asking, generalizing, history,
+    fail closed). Restoring leaves no fake form behind, so the next press always goes back.
+    Sanitize never flips: that key always means "safe to paste"."""
+    content = board.read(Selection.CLIPBOARD)
+    STAGES.mark("read")
+    skipped = _skip(content, Selection.CLIPBOARD, Action.RESTORE)
+    if skipped is not None:
+        return Outcome(Action.RESTORE, skipped)
+    engine = load()
+    text = content.text or ""
+    out, counts = engine.reverse_counted(text)
+    if not counts and (engine.sensitive(text) or engine.forward(text) != text):
+        if capture is not None:
+            capture.sanitizing = True
+        return _forward(
+            board,
+            lambda: engine,
+            Selection.CLIPBOARD,
+            Action.SANITIZE,
+            ask,
+            forget,
+            capture=capture,
+        )
+    return _write_restored(board, engine, text, out, counts)
+
+
+def _write_restored(
+    board: Clipboard, engine: Engine, text: str, out: str, counts: dict[str, int]
+) -> Outcome:
+    leftovers = engine.residue(text)
     STAGES.mark("reverse")
     board.write_text(out)
     STAGES.mark("write")
-    return Outcome(Action.RESTORE, replaced=counts, residue=residue)
+    return Outcome(Action.RESTORE, replaced=counts, residue=leftovers)
 
 
 def _forward(

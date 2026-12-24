@@ -95,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name, help_text in (
         ("sanitize", "real → fake: the clipboard, in place, as plain text only"),
         ("from-selection", "real → fake: the highlighted text (PRIMARY) into the clipboard"),
-        ("restore", "HUMAN-ONLY: fake → real in the clipboard (it then holds your real details)"),
+        ("restore", "HUMAN-ONLY: fake → real in the clipboard; run again to switch back to fake"),
         ("paste", "sanitize the clipboard, then paste it into the focused window (Alt+V)"),
     ):
         clip_cmd = clip_commands.add_parser(name, help=help_text)
@@ -790,7 +790,8 @@ def _execute_clip(
     try:
         board = detect()
         if clip_command == "restore":
-            outcome = commands.restore(board, load)
+            forget = history.detect()  # used only when flipping back, real → fake
+            outcome = commands.flip(board, load, _asker(no_notify), forget, capture=capture)
         elif clip_command == "from-selection":
             forget = history.detect()
             outcome = commands.from_selection(
@@ -806,7 +807,9 @@ def _execute_clip(
             )
     except (Exception, KeyboardInterrupt) as error:
         # Fail closed (M2.5, spec §4.4), then let `main` report the error and pick the exit code.
-        scrub = None if clip_command == "restore" else commands.fail_closed(board)
+        # A failed restore has nothing to protect; flipping back to fake does.
+        protect = clip_command != "restore" or capture.sanitizing
+        scrub = commands.fail_closed(board) if protect else None
         # The original may still be in Klipper's history (#39). Not in watcher runs (see above).
         forgotten = None
         if forget is not None and not auto and capture.original:

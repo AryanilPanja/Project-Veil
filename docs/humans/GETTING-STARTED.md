@@ -122,7 +122,7 @@ uv run veil install-shortcuts --status   # every line should say "ok"
 | **Alt+V** | Sanitize, then paste (Ctrl+V) into the focused window |
 | **Alt+Shift+V** | The same, pasting with Ctrl+Shift+V (terminals) |
 | **Meta+Alt+C** | Sanitize the highlighted text into the clipboard |
-| **Meta+Alt+E** | Restore: fake → real in the clipboard (for the AI's answer) |
+| **Meta+Alt+E** | Switch the clipboard: fake → real. Press again: real → fake |
 
 Other details:
 
@@ -148,8 +148,9 @@ ON means a background watcher sanitizes **every** copy; OFF means normal copy an
 
 While veil is ON:
 
-- **every** copy is sanitized, including copies meant for your own files; Meta+Alt+E gives the
-  real text back;
+- **every** copy is sanitized, including copies meant for your own files or for a program that
+  already shows your real details, such as Claude Code. Press Meta+Alt+E to get the real text back,
+  and again to return to the fake text;
 - images, files and password-manager copies are left alone;
 - copied rich text with no plain-text version cannot be sanitized: you get a critical warning and
   the original stays on the clipboard — do not paste it into a chat;
@@ -169,6 +170,9 @@ Without ON, use one key at a time:
 | Send something | copy it, press **Alt+V**, or **Meta+Alt+V** then Ctrl+V |
 | Send highlighted text | highlight it, press **Meta+Alt+C**, then Ctrl+V |
 | Read an answer | copy it, press **Meta+Alt+E**, then Ctrl+V |
+| Go back to the fake text | press **Meta+Alt+E** again |
+
+Meta+Alt+V never switches back: after it, the clipboard is always safe to paste into a chat.
 
 Each sanitize reports what it replaced **by kind and count only** ("name 2, email 1"), never the
 values.

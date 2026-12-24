@@ -17,7 +17,7 @@ every real detail has exactly one fake (and the other way round), the swap is re
 |---|---|---|
 | Ask an AI something that mentions you | Copy the text, press **Meta+Alt+V**, paste into the chat | Replaces your details with the persona's, leaves plain text only on the clipboard |
 | Not think about it at all | Press **Meta+Alt+K** once ("veil ON") | Every copy is sanitized automatically until you switch it OFF |
-| Read the answer with your real details | Copy the answer, press **Meta+Alt+E**, paste | Swaps the fakes back |
+| Read the answer with your real details | Copy the answer, press **Meta+Alt+E**, paste | Swaps the fakes back. Press it again to return to the fakes |
 | Paste in one go | **Alt+V** (Alt+Shift+V in a terminal) | Sanitizes, then pastes for you |
 | Check or translate text in a terminal | `veil translate`, `veil audit` | The same translation on stdin/stdout |
 

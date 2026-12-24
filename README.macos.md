@@ -51,7 +51,7 @@ Shortcuts.app to import. Then assign each key in the shortcut's Details.
 |---|---|
 | Control+Option+V | sanitize the clipboard: real details out, fake persona in |
 | Option+V | sanitize, then paste |
-| Control+Option+E | restore real details in a copied answer |
+| Control+Option+E | restore real details in a copied answer; again: back to the fake ones |
 | Control+Option+K | veil ON / OFF (OFF asks for one click) |
 
 Option+V sends `Cmd+V` through CoreGraphics, so it needs the Accessibility permission for your

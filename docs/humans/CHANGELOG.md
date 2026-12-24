@@ -25,6 +25,8 @@
 - Early startup errors now use veil's value-free error format and exit code instead of a traceback.
 - A warning (count only) when sanitizing produces a `never_reverse` phrase that restore will leave
   as is.
+- The restore key switches both ways: Meta+Alt+E turns the clipboard real, and pressing it again
+  turns it fake. Meta+Alt+V still always means "safe to paste".
 - CI: actions pinned to commit SHAs, a dependency vulnerability audit, grouped Dependabot updates.
 
 ### Known gaps
