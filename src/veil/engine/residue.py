@@ -29,6 +29,7 @@ from collections.abc import Iterable
 from veil.engine.forms import Form, Lexicon, word_spans
 from veil.persona.model import EntityKind
 from veil.text.aho import PatternIndex
+from veil.text.endings import Endings, load_endings
 from veil.text.normalize import canon
 
 NAME_KINDS = frozenset({EntityKind.NAME, EntityKind.PERSON_NAME})
@@ -137,20 +138,24 @@ def _uncovered(
     return pieces
 
 
-def never_reverse_hits(lexicon: Lexicon, original: str, forward_output: str) -> int:
+def never_reverse_hits(
+    lexicon: Lexicon, original: str, forward_output: str, endings: Endings | None = None
+) -> int:
     """New `never_reverse` phrases forward created; a count, never the phrases (#34).
 
     A phrase is a bounded occurrence of one of `lexicon.never_reverse`, compared in canon
     form with boundaries judged on the NFKC text (ADR-0026, the same semantics as the
-    matcher's protected spans). Occurrences already bounded in `original` are not new:
-    per phrase the count is max(0, occurrences in the output - occurrences in the input),
-    summed over phrases. Overlapping entries count once, longest first. Empty or corrupt
+    matcher's protected spans, attached case endings included). Occurrences already bounded in
+    `original` are not new: per phrase the count is max(0, occurrences in the output -
+    occurrences in the input), summed over phrases. Overlapping entries count once, longest
+    first. Empty or corrupt
     entries are ignored; the warning never changes the text.
     """
     phrases = tuple(sorted({key for key in (canon(p) for p in lexicon.never_reverse) if key}))
     if not phrases:
         return 0
-    index = PatternIndex(phrases)
+    endings = load_endings() if endings is None else endings
+    index = PatternIndex(phrases, endings.for_phrases(phrases), endings.stop)
     before = _phrase_counts(index, original)
     after = _phrase_counts(index, forward_output)
     return sum(max(0, after.get(i, 0) - before.get(i, 0)) for i in range(index.size))

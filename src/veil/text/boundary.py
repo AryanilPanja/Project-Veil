@@ -12,6 +12,9 @@ On the left side, combining marks are looked through to their base letter, which
 class, script and case for rules 3 to 5.
 
 Combining marks (Unicode M*) count as letters, so Indic vowel signs never split a word.
+The matcher alone may relax the right side for a person name followed by a listed Indic case
+ending (endings.py, #36).
+
 Digit next to digit is never a boundary: `2021` does not occur bounded inside `20217`.
 """
 
@@ -55,11 +58,17 @@ def is_bounded(text: str, start: int, end: int) -> bool:
     """Is text[start:end] bounded on both sides? Indices are into `text` (NFKC, original case)."""
     if not 0 <= start < end <= len(text):
         return False
+    return left_bounded(text, start) and right_bounded(text, end)
+
+
+def left_bounded(text: str, start: int) -> bool:
     left = _base_before(text, start) if start > 0 else None
+    return _side_ok(edge=text[start], neighbour=left, neighbour_is_left=True)
+
+
+def right_bounded(text: str, end: int) -> bool:
     right = text[end] if end < len(text) else None
-    return _side_ok(edge=text[start], neighbour=left, neighbour_is_left=True) and _side_ok(
-        edge=text[end - 1], neighbour=right, neighbour_is_left=False
-    )
+    return _side_ok(edge=text[end - 1], neighbour=right, neighbour_is_left=False)
 
 
 _MARK_SCAN_LIMIT = 32  # longest run of marks looked through; real text has two or three

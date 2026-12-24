@@ -30,7 +30,8 @@ values.
    form must map to exactly one fake form.
 2. **Matching:** veil expands each detail into the ways it's written (case, initials, joined
    names, email and path parts, other scripts such as Bengali or Devanagari) and finds them all in
-   one pass.
+   one pass. A Bengali, Hindi or Tamil ending written onto a name is kept
+   ([how](GETTING-STARTED.md#endings-attached-to-a-name-bengali-hindi-tamil)).
 3. **Sanitize:** the clipboard text is read as plain text, translated real → fake, and written
    back as plain text only (rich copies can't smuggle the original through).
 4. **Sensitive terms** you've listed (health, religion…) make veil **ask first**: Allow,

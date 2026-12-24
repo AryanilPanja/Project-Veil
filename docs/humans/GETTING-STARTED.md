@@ -203,16 +203,38 @@ The hotkeys always use your real setup, not this throwaway folder.
 | "veil: 2 restored" with a leftover-fake warning | a shortened or glued form of a fake name could not be restored; read the text before using it |
 | "Original removed from Klipper's history." | the original will not come back from the clipboard history |
 
+### Endings attached to a name (Bengali, Hindi, Tamil)
+
+Case endings, clitics and attached suffixes (Hindi: जी, -वाला) can be written onto a name
+(`দিবাকের`). For person names, veil
+replaces the name and leaves the ending as typed, in both directions. The lists are short drafts
+that still need review by native speakers, in
+[`src/veil/text/suffixes/`](../../src/veil/text/suffixes/).
+
+- Only names of at least 3 letters counted with their vowel signs (`দিবাক` is 3, `রিমা` is 2).
+  For shorter ones, add each inflected form to your persona as an alias.
+- The name must be unchanged. Tamil forms that alter the stem (கவின் → கவினை) are not matched;
+  add them as aliases.
+- Hindi postpositions are normally written as separate words, which already match, so the Hindi
+  list is very short.
+- A list file can hold a stop-list of real words that look like a name plus an ending (`!word`).
+  None is shipped yet.
+- **The ending is kept exactly as typed; veil does not re-inflect it.** You choose the fake, so
+  choose one in the same script that ends in the same kind of sound as the real name: consonant
+  with consonant, vowel with vowel, and in Tamil the same glide (வ or ய). Otherwise the result is
+  malformed (a consonant-stem ending such as ের after a vowel-final fake), and a vowel-sign ending
+  after a Latin fake renders badly (`Rohanের`). `veil persona check` warns about this (W114) for
+  Bengali and Tamil names. The Hindi endings attach the same way after any sound.
+
 ## 8. Known gaps
 
 - Only text that is **copied and pasted** is covered; typing straight into a chat box is not.
 - Middle-click paste (the PRIMARY selection) bypasses veil; use Ctrl+V.
 - Images and file uploads pass through unchanged.
 - veil only knows the details in your persona; an unlisted name passes through.
-- Hyphenated names, glued Indic case endings, look-alike (homoglyph) characters and PRIMARY paste
+- Hyphenated names, look-alike (homoglyph) characters and PRIMARY paste
   are open design issues: see [ROADMAP.md](../../ROADMAP.md), issues
   [#35](https://github.com/AryanilPanja/Project-Veil/issues/35),
-  [#36](https://github.com/AryanilPanja/Project-Veil/issues/36),
   [#37](https://github.com/AryanilPanja/Project-Veil/issues/37) and
   [#40](https://github.com/AryanilPanja/Project-Veil/issues/40).
 

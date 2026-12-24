@@ -1,0 +1,12 @@
+# Hindi forms written attached to a name (#36).
+# DRAFT, NEEDS NATIVE-SPEAKER REVIEW.
+# One ending per line. "!word" = a real word that is not "name + ending".
+#
+# Hindi postpositions (ने को का की के से में पर) are written as separate words after a noun, and a
+# separate word already matches. Only forms commonly typed attached are listed, so the list is
+# very short. "जी" is an honorific, not a case ending.
+
+जी
+वाला
+वाले
+वाली

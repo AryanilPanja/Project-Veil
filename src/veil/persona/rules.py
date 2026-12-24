@@ -21,6 +21,7 @@ Warnings:
   W111  unknown people[].relation
   W112  a value made only of invisible characters is ignored (emitted in validate.py)
   W113  a value kept unchanged occurs inside a fake (emitted in validate.py)
+  W114  a name's fake ends unlike the real name (attached Indic endings may read wrongly)
 Notes (validate.py): I001 fake will be generated, I002 real == fake (treated as KEEP).
 
 Every message is a fixed template plus field paths (and, for E018, the required year delta).
@@ -32,8 +33,9 @@ from veil.persona.fieldpath import child, item
 from veil.persona.policy import Policy, effective_policy, is_allowed
 from veil.persona.report import Finding, Severity
 from veil.persona.schema import Persona
-from veil.persona.walk import PairRecord
+from veil.persona.walk import EntityKind, PairRecord
 from veil.text.containment import contains_bounded
+from veil.text.endings import final_sound, long_enough
 from veil.text.normalize import canon, nfkc
 
 KNOWN_RELATIONS = frozenset(
@@ -71,6 +73,7 @@ def cross_field_findings(persona: Persona, records: Sequence[PairRecord]) -> lis
     findings.extend(_family_surnames(persona))
     findings.extend(_full_name(persona))
     findings.extend(_relations(persona))
+    findings.extend(_final_sounds(records))
     findings.extend(_never_lists(persona, records))
     findings.extend(_sensitive_overlap(persona, records))
     return findings
@@ -322,6 +325,31 @@ def _relations(persona: Persona) -> Iterable[Finding]:
                 child(item("people", i), "relation"),
                 "unknown relation (known: " + ", ".join(sorted(KNOWN_RELATIONS)) + ")",
             )
+
+
+# ── W114 ──────────────────────────────────────────────────────────────────────
+
+
+def _final_sounds(records: Sequence[PairRecord]) -> Iterable[Finding]:
+    """An ending stays as typed after the fake (#36), so the fake should end like the real name."""
+    for record in records:
+        if not record.enabled or record.kind not in (EntityKind.NAME, EntityKind.PERSON_NAME):
+            continue
+        if effective_policy(record.policy, record.path) in (Policy.KEEP, Policy.ASK):
+            continue
+        for i, (real, fake) in enumerate(zip(record.reals, record.fakes, strict=False)):
+            sound = final_sound(real)
+            if sound is None or not sound[1] or not canon(fake) or not long_enough(real):
+                continue  # no ending list for this script, or no endings for a name this short
+            if sound[0] == "DEVANAGARI" or sound == ("TAMIL", "consonant"):
+                continue  # no listed ending that can follow changes form with the final sound
+            if canon(real) != canon(fake) and final_sound(fake) != sound:
+                yield _warning(
+                    "W114",
+                    record.form_path(i),
+                    "the fake differs from the real name in script or final sound (vowel or "
+                    "consonant); an attached case ending is kept as typed and may read wrongly",
+                )
 
 
 # ── W106, W107, W109 ──────────────────────────────────────────────────────────
