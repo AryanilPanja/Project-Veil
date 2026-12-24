@@ -37,9 +37,14 @@ _NOTICE_FILES = ("CLAUDE.md", "AGENTS.md")
 _NEW_DOC_MODE = 0o644
 
 
-def load_template() -> dict[str, Any]:
-    """Load the packaged claude-settings.json template."""
-    return json.loads(_TEMPLATE_PATH.read_text(encoding="utf-8"))
+def load_template(*, env_only: bool = False) -> dict[str, Any]:
+    """Load the packaged claude-settings.json template.
+
+    `env_only` keeps just the `env` block (the telemetry opt-outs)."""
+    template = json.loads(_TEMPLATE_PATH.read_text(encoding="utf-8"))
+    if env_only:
+        template = {"env": template.get("env", {})}
+    return template
 
 
 def build_hooks(*, warn: bool = False) -> dict[str, list[dict[str, Any]]]:
@@ -128,10 +133,12 @@ def _deep_merge(existing: dict[str, Any], template: dict[str, Any]) -> dict[str,
 
 
 def merge_settings(
-    existing: dict[str, Any], template: dict[str, Any], *, warn: bool = False
+    existing: dict[str, Any], template: dict[str, Any], *, warn: bool = False, hooks: bool = True
 ) -> dict[str, Any]:
     """Merge `template` and agent-guard hooks into `existing`, keeping existing keys & arrays."""
     merged = _deep_merge(existing, template)
+    if not hooks:
+        return merged
     existing_hooks = merged.get("hooks")
     if not isinstance(existing_hooks, dict):
         existing_hooks = {}
@@ -409,20 +416,24 @@ def install_settings(
     print_only: bool = False,
     notice: bool = False,
     allow_editable: bool = False,
+    env_only: bool = False,
 ) -> int:
     """Merge guard settings and hooks into `project_dir`'s `.claude/settings.json`.
 
     What was added is recorded in `.claude/agent-guard.installed.json`, so `uninstall` removes
     exactly that. The `CLAUDE.md` / `AGENTS.md` notice is written only with `notice=True`:
     those files are usually tracked, and the SessionStart hook gives the agent the same text.
+
+    `env_only` writes only the telemetry opt-outs (no hooks, permissions or sandbox): what
+    `veil agent-guard telemetry off --project` uses.
     """
-    if not print_only:
+    if not print_only and not env_only:
         _check_veil_import(project_dir, allow_editable)
     settings_path = project_dir / ".claude" / "settings.json"
     manifest_path = settings_path.parent / MANIFEST_NAME
     existing = _read_existing_settings(settings_path)
-    template = load_template()
-    merged = merge_settings(existing, template, warn=warn)
+    template = load_template(env_only=env_only)
+    merged = merge_settings(existing, template, warn=warn, hooks=not env_only)
     rendered = json.dumps(merged, indent=2) + "\n"
     if print_only:
         ui.write(rendered)
@@ -433,24 +444,59 @@ def install_settings(
     old_manifest = _read_manifest(manifest_path) or {}
     plan = _merge_plans(old_manifest, _plan_changes(existing, template))
     manifest = {"version": 1, **plan, "notice": notice or bool(old_manifest.get("notice"))}
-    fsutil.atomic_write(
-        settings_path,
-        rendered.encode("utf-8"),
-        what="the Claude settings file",
-        backup=True,
-    )
-    fsutil.atomic_write(
-        manifest_path,
-        (json.dumps(manifest, indent=2) + "\n").encode("utf-8"),
-        what="the agent-guard install manifest",
-    )
+    write_with_manifest(settings_path, merged, manifest_path, manifest)
     if notice:
         _upsert_notice_blocks(project_dir)
+    if env_only:
+        ui.out("veil agent-guard: telemetry turned off in .claude/settings.json (no hooks)")
+        return int(ExitCode.OK)
     mode = "warn" if warn else "block"
     ui.out(f"veil agent-guard: installed into .claude/settings.json ({mode} mode)")
     if not notice:
         ui.out("veil agent-guard: CLAUDE.md and AGENTS.md left alone (add --notice to write them)")
     return int(ExitCode.OK)
+
+
+def write_with_manifest(
+    settings_path: Path,
+    settings: dict[str, Any],
+    manifest_path: Path,
+    manifest: dict[str, Any],
+) -> None:
+    """Write the manifest first, then the settings it describes.
+
+    If the settings write fails, the previous manifest is put back (or the new one removed),
+    so the record never claims a change that did not happen. If the manifest write fails,
+    the settings are left as they were."""
+    try:
+        previous = manifest_path.read_bytes() if manifest_path.is_file() else None
+    except OSError as exc:
+        raise StorageError("cannot read the agent-guard install manifest") from exc
+    fsutil.atomic_write(
+        manifest_path,
+        (json.dumps(manifest, indent=2) + "\n").encode("utf-8"),
+        what="the agent-guard install manifest",
+    )
+    try:
+        write_settings(settings_path, settings)
+    except BaseException:
+        with contextlib.suppress(OSError, VeilError):
+            if previous is None:
+                manifest_path.unlink(missing_ok=True)
+            else:
+                fsutil.atomic_write(
+                    manifest_path, previous, what="the agent-guard install manifest"
+                )
+        raise
+
+
+def write_settings(path: Path, settings: dict[str, Any]) -> None:
+    fsutil.atomic_write(
+        path,
+        (json.dumps(settings, indent=2) + "\n").encode("utf-8"),
+        what="the Claude settings file",
+        backup=True,
+    )
 
 
 def uninstall_settings(project_dir: Path) -> int:

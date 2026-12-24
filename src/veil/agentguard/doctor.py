@@ -33,7 +33,7 @@ OPT_OUTS = {
     "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "session survey (its 'share transcript' step)",
     "DISABLE_FEEDBACK_COMMAND": "/feedback, /bug and /share transcript uploads",
 }
-_ALL_OFF = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+ALL_TRAFFIC_OFF = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
 _OTEL_CONTENT = ("OTEL_LOG_USER_PROMPTS", "OTEL_LOG_TOOL_DETAILS", "OTEL_LOG_TOOL_CONTENT")
 
 
@@ -43,12 +43,12 @@ class Check:
     message: str
 
 
-def _user_config_dir() -> Path:
+def user_config_dir() -> Path:
     value = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
     return Path(value).expanduser() if value else Path.home() / ".claude"
 
 
-def _read_json(path: Path) -> dict[str, Any]:
+def read_settings(path: Path) -> dict[str, Any]:
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > _MAX_SETTINGS_BYTES:
             return {}
@@ -164,10 +164,23 @@ def notice_checks(project_dir: Path, project: dict[str, Any]) -> list[Check]:
     return [Check("ok", f"veil notice blocks present ({', '.join(_NOTICE_FILES)})")]
 
 
-def privacy_checks(env: dict[str, str], cleanup_days: object) -> list[Check]:
+def telemetry_checks(env: dict[str, str]) -> list[Check]:
+    """What Claude Code sends to Anthropic and its vendors with this effective env."""
     checks: list[Check] = []
-    if _truthy(env.get(_ALL_OFF)):
-        checks.append(Check("ok", f"{_ALL_OFF} turns off all non-essential traffic"))
+    all_off = env.get(ALL_TRAFFIC_OFF, "").strip()
+    if all_off:  # Claude Code counts any non-empty value, "0" and "false" included
+        checks.append(Check("ok", f"{ALL_TRAFFIC_OFF} turns off all non-essential traffic"))
+        checks.append(
+            Check(
+                "info",
+                "Claude Code does not update itself or its plugins, and Remote Control is "
+                f"unavailable ({ALL_TRAFFIC_OFF}); run `claude update` by hand",
+            )
+        )
+        if not _truthy(all_off):
+            checks.append(
+                Check("info", f"{ALL_TRAFFIC_OFF}={all_off!r} still counts as on (any value does)")
+            )
     else:
         for name, what in OPT_OUTS.items():
             if _truthy(env.get(name)):
@@ -185,6 +198,11 @@ def privacy_checks(env: dict[str, str], cleanup_days: object) -> list[Check]:
             )
         else:
             checks.append(Check("info", "OpenTelemetry export is on, without prompt content"))
+    return checks
+
+
+def privacy_checks(env: dict[str, str], cleanup_days: object) -> list[Check]:
+    checks = telemetry_checks(env)
     days = cleanup_days if isinstance(cleanup_days, int) else _DEFAULT_CLEANUP_DAYS
     if days > _DEFAULT_CLEANUP_DAYS:
         checks.append(
@@ -342,11 +360,25 @@ def second_review_checks(project_dir: Path) -> list[Check]:
     return [Check("ok", f"second-model review: {settings.model} via {agy} ({sent})")]
 
 
+def user_coverage_checks(user: dict[str, Any]) -> list[Check]:
+    """Opt-outs in the project settings cover only that project."""
+    env = effective_env([user], {})
+    if env.get(ALL_TRAFFIC_OFF, "").strip() or all(_truthy(env.get(name)) for name in OPT_OUTS):
+        return [Check("ok", "user settings turn telemetry off for every project")]
+    return [
+        Check(
+            "info",
+            "projects without agent-guard still send telemetry; "
+            "`veil agent-guard telemetry off` turns it off in the user settings",
+        )
+    ]
+
+
 def run_doctor(project_dir: Path) -> int:
-    user_dir = _user_config_dir()
-    user = _read_json(user_dir / "settings.json")
-    project = _read_json(project_dir / ".claude" / "settings.json")
-    local = _read_json(project_dir / ".claude" / "settings.local.json")
+    user_dir = user_config_dir()
+    user = read_settings(user_dir / "settings.json")
+    project = read_settings(project_dir / ".claude" / "settings.json")
+    local = read_settings(project_dir / ".claude" / "settings.local.json")
     env = effective_env([user, project, local], dict(os.environ))
     cleanup: object = _DEFAULT_CLEANUP_DAYS
     for layer in (user, project, local):
@@ -356,6 +388,7 @@ def run_doctor(project_dir: Path) -> int:
     checks = (
         guard_checks(project) + notice_checks(project_dir, project) + privacy_checks(env, cleanup)
     )
+    checks += user_coverage_checks(user)
     checks += import_checks(project_dir, project)
     checks += stop_test_command_checks(project_dir)
     checks += second_review_checks(project_dir)

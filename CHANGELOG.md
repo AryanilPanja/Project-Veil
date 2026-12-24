@@ -31,6 +31,13 @@ Changes in the veil-macos fork of Project Veil by Aryanil Panja.
 - `veil agent-guard`: Claude Code hooks that block coding agents from veil's key, persona,
   clipboard and kill switch, and review their diffs for removed or weakened tests, changed
   evaluation code and destructive git commands (`docs/agent-guard.md`).
+- `veil agent-guard telemetry off | on | status`: Claude Code's telemetry opt-outs for every
+  project (user settings) or one (`--project`), reversible, with a per-layer status.
+  Auto-update is left on.
+- `doctor` counts any non-empty `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` as on, as Claude
+  Code does, and says what else it stops.
+- docs/agent-guard.md: an optional recipe for running Claude Code in Docker Sandboxes with
+  its telemetry hosts denied.
 - Tracked Claude Code settings for the guard (`contrib/agent-guard/claude-settings.json`):
   deny rules plus the OS sandbox with no unsandboxed escape.
 - agent-guard second-model review (`[second_review]` in `.veil-agent-guard.toml`, or
