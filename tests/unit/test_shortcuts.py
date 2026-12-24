@@ -750,11 +750,37 @@ def test_macos_cli_exports_workflows_and_prints_steps(monkeypatch, capsys):
     assert "exported" in status_out
 
     assert cli.main(["install-shortcuts", "--remove"]) == 0
+    assert "delete them there" in capsys.readouterr().out
     assert not (folder / "veil-sanitize.shortcut").exists()
+    assert cli.main(["install-shortcuts", "--remove"]) == 0
+    assert "delete them there" not in capsys.readouterr().out
 
     assert cli.main(["install-shortcuts", "--print"]) == 0
     assert "Run Shell Script" in capsys.readouterr().out
     assert not (folder / "veil-sanitize.shortcut").exists()
+
+
+@pytest.mark.parametrize(
+    ("platform", "paste_key", "selection", "terminal"),
+    [
+        ("darwin", "Option+V", "no-op on macOS", "no effect on macOS"),
+        ("linux", "Alt+V", "(PRIMARY)", "Ctrl+Shift+V"),
+    ],
+)
+def test_clip_help_names_the_platform_keys(
+    monkeypatch, capsys, platform, paste_key, selection, terminal
+):
+    from veil import cli
+
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setenv("COLUMNS", "200")
+    for argv in (["clip", "--help"], ["clip", "paste", "--help"]):
+        with pytest.raises(SystemExit):
+            cli.main(argv)
+    out = capsys.readouterr().out
+    assert f"({paste_key})" in out
+    assert selection in out
+    assert terminal in out
 
 
 def test_macos_signing_is_opt_in(monkeypatch, capsys):
