@@ -27,6 +27,7 @@ from veil.engine.forms import Form, Lexicon, raw_whitespace
 from veil.engine.residue import NAME_KINDS, Residue
 from veil.text.aho import PatternIndex
 from veil.text.containment import PreparedText
+from veil.text.endings import Endings, load_endings
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,13 +81,16 @@ class Mapped:
     def text(self) -> str:
         return self.prepared.text
 
-    def to_raw(self, start: int, end: int) -> tuple[int, int] | None:
-        """Raw span for normalized [start, end), or None if it splits a cluster."""
+    def to_raw(self, start: int, end: int, glued: bool = False) -> tuple[int, int] | None:
+        """Raw span for normalized [start, end), or None if it splits a cluster.
+
+        `glued`: a case ending follows the span, and it may begin with a vowel sign, so `end`
+        may fall before a mark (#36). `start` never may."""
         if start >= end:
             return None
         if self.identity:
             raw = self.raw
-            if _continues(raw[start]) or (end < len(raw) and _continues(raw[end])):
+            if _continues(raw[start]) or (not glued and end < len(raw) and _continues(raw[end])):
                 return None  # would split a base character from its marks
             return start, end
         raw_start, _, norm_start, _, run = self.segments[
@@ -102,18 +106,53 @@ class Mapped:
         if run:
             raw_end = last_start + (end - last_norm)
         elif end != norm_end:
-            return None
+            cut = self._cut(last_start, raw_end, last_norm, norm_end, end) if glued else None
+            if cut is None:
+                return None
+            raw_end = cut
         return raw_start, raw_end
+
+    def _cut(
+        self, raw_start: int, raw_end: int, norm_start: int, norm_end: int, end: int
+    ) -> int | None:
+        """The raw offset inside one cluster that normalizes to exactly the split at `end`."""
+        head, tail = self.text[norm_start:end], self.text[end:norm_end]
+        for i in range(raw_start + 1, raw_end):
+            if (
+                unicodedata.normalize("NFKC", self.raw[raw_start:i]) == head
+                and unicodedata.normalize("NFKC", self.raw[i:raw_end]) == tail
+            ):
+                return i
+        return None
 
 
 class Matcher:
     """One direction (forward or reverse) of the translation."""
 
-    def __init__(self, forms: tuple[Form, ...], skip: frozenset[str]) -> None:
+    def __init__(
+        self,
+        forms: tuple[Form, ...],
+        skip: frozenset[str],
+        endings: Endings | None = None,
+        *,
+        reverse: bool = False,
+    ) -> None:
+        """`reverse`: the forms search for fakes, so each form's real value is `variant.fake`."""
         self.forms = forms
         self.skip = skip
-        self._index = PatternIndex([f.variant.real for f in forms])
-        self._protected = PatternIndex(sorted(skip))
+        endings = load_endings() if endings is None else endings
+        self._index = PatternIndex(
+            [f.variant.real for f in forms],
+            {
+                i: endings.allowed(f.variant.real, f.variant.fake if reverse else f.variant.real)
+                for i, f in enumerate(forms)
+                if f.entity.kind in NAME_KINDS
+            },
+            endings.stop,
+        )
+        # A protected phrase stays protected with an ending attached.
+        phrases = sorted(skip)
+        self._protected = PatternIndex(phrases, endings.for_phrases(phrases), endings.stop)
 
     def __repr__(self) -> str:
         return f"Matcher(forms={len(self.forms)})"
@@ -132,7 +171,7 @@ class Matcher:
             h
             for h in hits
             if not overlaps_any(h.start, h.end, protected)  # never_translate / never_reverse
-            and mapped.to_raw(h.start, h.end) is not None  # never split a character
+            and mapped.to_raw(h.start, h.end, h.glued) is not None  # never split a character
         ]
         distances = None
         if use_context and any(self.forms[h.pattern].entity.contexts for h in usable):
@@ -153,7 +192,7 @@ class Matcher:
                 mapped.prepared, hit.start, hit.end, form.entity, distances, keyword_spans
             ):
                 continue
-            raw_span = mapped.to_raw(hit.start, hit.end)
+            raw_span = mapped.to_raw(hit.start, hit.end, hit.glued)
             if raw_span is None:  # filtered above; kept as a guard
                 continue
             # NFKC turns a no-break space into a space: give the raw whitespace back first.
@@ -165,7 +204,8 @@ class Matcher:
     def protected(self, raw: str) -> list[tuple[int, int]]:
         """Raw spans of the never_translate / never_reverse phrases in `raw`."""
         mapped = Mapped(raw)
-        spans = (mapped.to_raw(h.start, h.end) for h in self._protected.find(mapped.prepared))
+        hits = self._protected.find(mapped.prepared)
+        spans = (mapped.to_raw(h.start, h.end, h.glued) for h in hits)
         return [span for span in spans if span is not None]
 
     def apply(self, raw: str) -> str:
@@ -203,13 +243,16 @@ def _hit(text: str, start: int, path: str, kind: str) -> AuditHit:
 class Engine:
     """forward (real → fake) and reverse (fake → real) over one lexicon."""
 
-    def __init__(self, lexicon: Lexicon) -> None:
+    def __init__(self, lexicon: Lexicon, endings: Endings | None = None) -> None:
         self.lexicon = lexicon
-        self.forward_matcher = Matcher(lexicon.forward, lexicon.never_translate)
+        self.forward_matcher = Matcher(lexicon.forward, lexicon.never_translate, endings)
         self.reverse_matcher = Matcher(
-            lexicon.reverse, lexicon.never_reverse | lexicon.never_translate
+            lexicon.reverse,
+            lexicon.never_reverse | lexicon.never_translate,
+            endings,
+            reverse=True,
         )
-        self.sensitive_matcher = Matcher(lexicon.sensitive, frozenset())
+        self.sensitive_matcher = Matcher(lexicon.sensitive, frozenset(), endings)
 
     def __repr__(self) -> str:
         return f"Engine({self.lexicon!r})"

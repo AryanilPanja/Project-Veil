@@ -1,0 +1,39 @@
+# Tamil case endings and clitics written attached to an unchanged name (#36).
+# DRAFT, NEEDS NATIVE-SPEAKER REVIEW.
+# One ending per line. "!word" = a real word that is not "name + ending".
+#
+# Only endings that leave the name as typed: the glide (வ or ய) is part of the ending. Forms that
+# change the stem (கவின் → கவினை, கவினுக்கு) are not covered; add them as persona aliases.
+
+# accusative
+வை
+யை
+# dative, alone and with "also"
+க்கு
+வுக்கு
+க்கும்
+வுக்கும்
+# genitive
+வின்
+யின்
+# instrumental
+வால்
+யால்
+# "from / to / with (a person)"
+விடம்
+யிடம்
+வோடு
+யோடு
+வுடன்
+யுடன்
+# "also" and emphasis
+வும்
+யும்
+தான்
+# draft: question, address and emphatic clitics
+வா
+யா
+வே
+யே
+
+# stop-list: empty until native review. Add "!word" lines here.

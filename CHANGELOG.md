@@ -16,6 +16,11 @@ Changes in the veil-macos fork of Project Veil by Aryanil Panja.
 
 ### Added
 
+- Bengali, Hindi and Tamil case endings, clitics and attached suffixes (Hindi: जी, -वाला) written
+  onto a person name are matched (#36): only the name is replaced and the ending stays.
+  `veil persona check` warns (W114) when a Bengali or Tamil fake ends unlike the real name.
+  Names of 3+ grapheme clusters, unchanged stems only;
+  the lists in `src/veil/text/suffixes/` are drafts that need native-speaker review.
 - macOS support (`docs/macos.md`):
   - age key in the login Keychain (Security.framework through ctypes);
   - clipboard through NSPasteboard, with the nspasteboard.org marker types;

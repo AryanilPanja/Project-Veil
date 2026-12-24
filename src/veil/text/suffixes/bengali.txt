@@ -1,0 +1,35 @@
+# Bengali case endings and clitics written attached to a name (#36).
+# DRAFT, NEEDS NATIVE-SPEAKER REVIEW.
+# One ending per line. "!word" = a real word that is not "name + ending".
+
+# genitive (র after a vowel, ের after a consonant)
+র
+ের
+# accusative / dative
+কে
+# plural ("X and others")
+রা
+েরা
+দের
+দেরকে
+# "also" and emphasis, alone and after a case ending
+ও
+ই
+কেও
+কেই
+রও
+েরও
+রই
+েরই
+
+# draft: honorifics
+দা
+দি
+বাবু
+# draft: more chained plural forms
+দেরও
+দেরই
+রাও
+েরাও
+
+# stop-list: empty until native review. Add "!word" lines here.

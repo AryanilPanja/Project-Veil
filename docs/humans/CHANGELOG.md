@@ -29,6 +29,10 @@
   turns it fake. Meta+Alt+V still always means "safe to paste".
 - CI: actions pinned to commit SHAs, a dependency vulnerability audit, grouped Dependabot updates.
 
+- Bengali, Hindi and Tamil case endings, clitics and attached suffixes (Hindi: जी, -वाला) written
+  onto a person name: the name is replaced and the ending stays (draft lists, awaiting
+  native-speaker review).
+
 ### Known gaps
 - Typing directly into a chat box, images and files, middle-click paste, names not in your
-  persona, Indic case endings glued to a name. See [OVERVIEW](OVERVIEW.md#what-it-doesnt-do-yet).
+  persona. See [OVERVIEW](OVERVIEW.md#what-it-doesnt-do-yet).

@@ -1,5 +1,5 @@
 """Semantic validation of a parsed persona. Part 1, the bijection (ADR-0001 / ADR-0026), is
-here; part 2 (cross-field errors E017-E020, warnings W101-W111, notes I001-I002) is in rules.py.
+here; part 2 (cross-field errors E017-E020, warnings W101-W114, notes I001-I002) is in rules.py.
 
 Codes (all errors):
   E010  two different real values share one fake (reverse translation would be ambiguous)
