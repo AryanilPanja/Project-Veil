@@ -16,6 +16,8 @@ Changes in the veil-macos fork of Project Veil by Aryanil Panja.
 
 ### Added
 
+- Opt-in matching of look-alike letters and accents in names (#37): `fold: [confusables, accents]`
+  on a name field. Off by default. The reply restores the plain name, not the spoofed spelling.
 - macOS support (`docs/macos.md`):
   - age key in the login Keychain (Security.framework through ctypes);
   - clipboard through NSPasteboard, with the nspasteboard.org marker types;

@@ -83,6 +83,24 @@ The persona is a YAML file that pairs each **real** detail with the **fake** one
    When copied text contains one, veil asks **Allow / Generalize / Deny** before anything reaches
    the clipboard. No answer within `ask_timeout_seconds` (default 120) counts as Deny.
 
+   **Look-alikes and accents (optional).** Names can also match a disguised or accented spelling:
+
+   ```yaml
+   person:
+     first_name: { real: Jane, fake: Alex, fold: [confusables, accents] }
+   ```
+
+   - `confusables`: Cyrillic or Greek letters that look like Latin ones, when the word also has a
+     real Latin letter. A word written wholly in Cyrillic or Greek is never changed.
+   - `accents`: `Jané` matches `Jane`. It applies only to a form you wrote without accents, and only
+     to Latin letters that have a single precomposed accented character.
+   - Known limit: a look-alike letter that also carries a combining accent (Cyrillic `а` followed by
+     U+0301) has no precomposed form, so the name is not matched.
+
+   `fold` is off by default and is accepted on your own names, `people`, `work.manager` and
+   `education.advisor`. It works from real to fake only. The reply restores your name as your
+   persona spells it, so the look-alike or accent in the original text is lost.
+
 4. **Check it** until it reports no errors. It prints field paths, codes and counts, never your
    values:
 
@@ -209,11 +227,10 @@ The hotkeys always use your real setup, not this throwaway folder.
 - Middle-click paste (the PRIMARY selection) bypasses veil; use Ctrl+V.
 - Images and file uploads pass through unchanged.
 - veil only knows the details in your persona; an unlisted name passes through.
-- Hyphenated names, glued Indic case endings, look-alike (homoglyph) characters and PRIMARY paste
-  are open design issues: see [ROADMAP.md](../../ROADMAP.md), issues
+- Look-alike (homoglyph) letters and accents match only in names that set `fold` (section 4).
+- Hyphenated names, glued Indic case endings and PRIMARY paste are open design issues: see [ROADMAP.md](../../ROADMAP.md), issues
   [#35](https://github.com/AryanilPanja/Project-Veil/issues/35),
-  [#36](https://github.com/AryanilPanja/Project-Veil/issues/36),
-  [#37](https://github.com/AryanilPanja/Project-Veil/issues/37) and
+  [#36](https://github.com/AryanilPanja/Project-Veil/issues/36) and
   [#40](https://github.com/AryanilPanja/Project-Veil/issues/40).
 
 veil reduces what you reveal; it does not make you anonymous. Your AI account already identifies

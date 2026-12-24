@@ -50,6 +50,7 @@ class Entity:
     contexts: tuple[str, ...]
     allow_short: bool
     meta: tuple[tuple[str, str], ...]
+    fold: tuple[str, ...] = ()  # opt-in matching folds, forward only (#37)
 
     def meta_value(self, key: str, default: str = "") -> str:
         return dict(self.meta).get(key, default)

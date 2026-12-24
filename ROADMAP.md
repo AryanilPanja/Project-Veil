@@ -80,8 +80,7 @@ built it (#21). Ask the maintainer before picking up P1.
 Self-contained unless the issue is labelled `needs design` (still claim them first):
 
 - **Engine coverage** (each needs a short design note first, since most raise false-positive
-  risk): a name split by a hyphenated line break (#35), Indic case endings glued to a name (#36),
-  homoglyphs (Cyrillic `а` for Latin `a`) (#37).
+  risk): a name split by a hyphenated line break (#35), Indic case endings glued to a name (#36).
 - **Clipboard:** also remove the original from Klipper's history after a Deny or an error (#39);
   cover the PRIMARY selection (middle-click paste) (#40).
 

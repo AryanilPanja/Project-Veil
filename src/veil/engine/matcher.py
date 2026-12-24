@@ -10,6 +10,9 @@ it would silently turn the user's "ﬁ" into "fi" and full-width letters into AS
 keeps a map from the normalized text back to the raw input and replaces only the matched raw
 spans; everything else stays byte-identical.
 
+Forward only, names that opt in (`fold`, #37) are also searched in a same-length "skeleton" of
+the text (skeleton.py) where look-alike letters or accents are folded away.
+
 Raw ↔ normalized mapping: the raw text is cut into clusters (a character plus the combining
 marks after it). Each cluster is normalized on its own, so every normalized character knows its
 raw cluster. A hit must cover whole clusters; a hit that would replace part of one (just the "f"
@@ -25,8 +28,9 @@ from functools import cached_property
 from veil.engine.context import Distances, context_near, overlaps_any
 from veil.engine.forms import Form, Lexicon, raw_whitespace
 from veil.engine.residue import NAME_KINDS, Residue
-from veil.text.aho import PatternIndex
+from veil.text.aho import Hit, PatternIndex
 from veil.text.containment import PreparedText
+from veil.text.skeleton import ACCENT_FOLD, has_accent, skeleton
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,11 +113,24 @@ class Mapped:
 class Matcher:
     """One direction (forward or reverse) of the translation."""
 
-    def __init__(self, forms: tuple[Form, ...], skip: frozenset[str]) -> None:
+    def __init__(
+        self, forms: tuple[Form, ...], skip: frozenset[str], *, fold: bool = False
+    ) -> None:
         self.forms = forms
         self.skip = skip
         self._index = PatternIndex([f.variant.real for f in forms])
         self._protected = PatternIndex(sorted(skip))
+        groups: dict[frozenset[str], list[int]] = {}
+        for i, form in enumerate(forms if fold else ()):
+            folds = frozenset(form.entity.fold)
+            if folds and has_accent(form.variant.real):
+                folds -= {ACCENT_FOLD}  # an accented persona form keeps its accents strict
+            if folds:
+                groups.setdefault(folds, []).append(i)
+        self._folded = [
+            (folds, PatternIndex([forms[i].variant.real for i in ids]), ids)
+            for folds, ids in groups.items()
+        ]
 
     def __repr__(self) -> str:
         return f"Matcher(forms={len(self.forms)})"
@@ -126,8 +143,11 @@ class Matcher:
         mapped = Mapped(raw)
         text = mapped.text
         hits = self._index.find(mapped.prepared)
-        protected = [(h.start, h.end) for h in self._protected.find(mapped.prepared)]
         hits.sort(key=lambda h: (h.start, -(h.end - h.start), h.pattern))
+        views: dict[Hit, str] = {}  # folded hits only → the skeleton each was found in
+        if self._folded:  # nothing below this line costs anything when no name opts in
+            hits, views = self._add_folded(text, hits)
+        protected = [(h.start, h.end) for h in self._protected.find(mapped.prepared)]
         usable = [
             h
             for h in hits
@@ -147,7 +167,8 @@ class Matcher:
         for hit in usable:
             if hit.start < cursor:
                 continue
-            found = text[hit.start : hit.end]
+            # A folded hit takes its case pattern from the skeleton, not the look-alikes.
+            found = (views.get(hit, text) if views else text)[hit.start : hit.end]
             form = self.forms[hit.pattern]
             if use_context and not context_near(
                 mapped.prepared, hit.start, hit.end, form.entity, distances, keyword_spans
@@ -161,6 +182,36 @@ class Matcher:
             chosen.append(RawMatch(raw_span[0], raw_span[1], form, form.variant.fake_for(found)))
             cursor = hit.end
         return chosen
+
+    def _add_folded(self, text: str, strict: list[Hit]) -> tuple[list[Hit], dict[Hit, str]]:
+        """`strict` plus the hits found only in a skeleton, and hit → skeleton for those.
+
+        A never_translate phrase seen in a skeleton blocks the forms searched with those folds
+        (strict and folded hits), never the forms of another fold group.
+        """
+        seen = set(strict)
+        views: dict[Hit, str] = {}
+        blocked: dict[int, list[tuple[int, int]]] = {}  # form index → spans
+        for folds, index, ids in self._folded:
+            view = skeleton(text, folds)
+            if view == text:
+                continue
+            hay = PreparedText.from_normalized(view)
+            spans = [(h.start, h.end) for h in self._protected.find(hay)]
+            if spans:
+                blocked.update(dict.fromkeys(ids, spans))
+            for h in index.find(hay):
+                hit = Hit(h.start, h.end, ids[h.pattern])
+                if hit not in seen:
+                    views[hit] = view
+        hits = [
+            h
+            for h in (*strict, *views)
+            if not overlaps_any(h.start, h.end, blocked.get(h.pattern, ()))
+        ]
+        # Same span: a strict hit beats a folded one, then lexicon order.
+        hits.sort(key=lambda h: (h.start, -(h.end - h.start), h in views, h.pattern))
+        return hits, views
 
     def protected(self, raw: str) -> list[tuple[int, int]]:
         """Raw spans of the never_translate / never_reverse phrases in `raw`."""
@@ -205,7 +256,7 @@ class Engine:
 
     def __init__(self, lexicon: Lexicon) -> None:
         self.lexicon = lexicon
-        self.forward_matcher = Matcher(lexicon.forward, lexicon.never_translate)
+        self.forward_matcher = Matcher(lexicon.forward, lexicon.never_translate, fold=True)
         self.reverse_matcher = Matcher(
             lexicon.reverse, lexicon.never_reverse | lexicon.never_translate
         )
