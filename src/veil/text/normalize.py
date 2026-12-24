@@ -1,12 +1,21 @@
 """Canonical form of text for comparison (ADR-0026).
 
-canon(s) = NFKC → drop invisible format characters → casefold → collapse whitespace → strip.
+canon(s) = NFKC → drop invisible format characters → join hyphenated line breaks → casefold →
+collapse whitespace → strip.
 
 Dropped: every Unicode format character (category Cf: zero-width space, word joiner, BOM, soft
 hyphen, bidi overrides such as U+202E, …) plus the combining grapheme joiner and variation
 selectors. They are invisible and are exactly what someone would use, deliberately or by
 copy-paste, to dodge a match. Kept: zero-width joiner and non-joiner (U+200D/U+200C), which change
 meaning in Bengali and Devanagari; between ASCII characters they are dropped too.
+
+Joined (#35): a hyphen (U+002D, U+2010 or U+2011), one line break (LF or CRLF) and any
+horizontal whitespace that follows, when the characters on both sides are lowercase Latin
+letters. Dropped characters next to or inside the break do not block the join. Text wrapped
+from a PDF or an email splits words this way ("Jane Do-⏎e"). A blank line, a second hyphen, a
+capital or a digit next to the break keeps it, so "well-⏎Known" and list items stay apart.
+Folding joins every such break; the matcher then drops a joined match that has a complete match on
+each side of the break ("jane-⏎doe").
 """
 
 import functools
@@ -66,6 +75,72 @@ _NEEDS_COLLAPSE = re.compile(r"[^\S ]|  ")  # any whitespace but a single space
 
 
 _ASCII_RUN = re.compile(r"[\x00-\x7f]+")
+_HYPHENS = "-\u2010\u2011"
+_LINE_BREAKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
+
+
+def _lower_latin(ch: str) -> bool:
+    if "a" <= ch <= "z":
+        return True
+    return ch.islower() and unicodedata.name(ch, "").startswith("LATIN SMALL")
+
+
+def hyphen_breaks(text: str) -> list[tuple[int, int]]:
+    """(start, end) of each hyphenated line break that folding joins, in order.
+
+    `text[start:end]` lies between the two letters of the split word: the hyphen, the line break,
+    the indentation and any dropped characters among them."""
+    breaks: list[tuple[int, int]] = []
+    newline = text.find("\n")
+    while newline != -1:
+        i = _before(text, newline - 1)
+        if i >= 0 and text[i] == "\r":
+            i = _before(text, i - 1)
+        if i >= 0 and text[i] in _HYPHENS:
+            i = _before(text, i - 1)
+            end = newline + 1
+            while end < len(text) and (_horizontal_space(text[end]) or _dropped_at(text, end)):
+                end += 1
+            if i >= 0 and end < len(text) and _lower_latin(text[i]) and _lower_latin(text[end]):
+                breaks.append((i + 1, end))
+        newline = text.find("\n", newline + 1)
+    return breaks
+
+
+def _before(text: str, i: int) -> int:
+    """The index of the last character at or before `i` that folding keeps, or -1."""
+    while i >= 0 and _dropped_at(text, i):
+        i -= 1
+    return i
+
+
+def _horizontal_space(ch: str) -> bool:
+    return ch.isspace() and ch not in _LINE_BREAKS
+
+
+def join_breaks(text: str) -> str:
+    """`text` with its hyphenated line breaks removed ("do-⏎e" → "doe")."""
+    breaks = hyphen_breaks(text)
+    if not breaks:
+        return text
+    out: list[str] = []
+    pos = 0
+    for start, end in breaks:
+        out.append(text[pos:start])
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _kept_ranges(text: str) -> list[tuple[int, int]]:
+    """The stretches of `text` between hyphenated line breaks (all of it when there are none)."""
+    ranges: list[tuple[int, int]] = []
+    pos = 0
+    for start, end in hyphen_breaks(text):
+        ranges.append((pos, start))
+        pos = end
+    ranges.append((pos, len(text)))
+    return ranges
 
 
 def fold_with_map(text: str) -> tuple[str, list[int]]:
@@ -81,12 +156,13 @@ def fold_with_map(text: str) -> tuple[str, list[int]]:
     out: list[str] = []
     origin: list[int] = []
     in_space = False
-    pos = 0
-    for run in _ASCII_RUN.finditer(text):
-        in_space = _fold_general_into(text, pos, run.start(), out, origin, in_space)
-        in_space = _fold_ascii_into(text, run.start(), run.end(), out, origin, in_space)
-        pos = run.end()
-    _fold_general_into(text, pos, len(text), out, origin, in_space)
+    for start, end in _kept_ranges(text):
+        pos = start
+        for run in _ASCII_RUN.finditer(text, start, end):
+            in_space = _fold_general_into(text, pos, run.start(), out, origin, in_space)
+            in_space = _fold_ascii_into(text, run.start(), run.end(), out, origin, in_space)
+            pos = run.end()
+        in_space = _fold_general_into(text, pos, end, out, origin, in_space)
     return "".join(out), origin
 
 
@@ -136,7 +212,8 @@ def _fold_with_map_general(text: str) -> tuple[str, list[int]]:
     """Fold an already-NFKC string for matching, remembering where each output char came from.
 
     Returns (folded, origin) where origin[k] is the index in `text` of the character that
-    produced folded[k]. Whitespace runs become one space; dropped characters vanish; casefold may
+    produced folded[k]. Whitespace runs become one space; dropped characters and hyphenated line
+    breaks vanish; casefold may
     expand one character into several (ß → ss), all mapped to the same origin index.
 
     Offsets refer to the NFKC text, not the raw input. Code that rewrites the user's text (M1)
@@ -145,8 +222,9 @@ def _fold_with_map_general(text: str) -> tuple[str, list[int]]:
     out: list[str] = []
     origin: list[int] = []
     in_space = False
+    joined = {i for start, end in hyphen_breaks(text) for i in range(start, end)}
     for i, ch in enumerate(text):
-        if _dropped_at(text, i):
+        if i in joined or _dropped_at(text, i):
             continue
         if ch.isspace():
             if not in_space:

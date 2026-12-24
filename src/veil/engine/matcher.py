@@ -30,6 +30,7 @@ from veil.engine.forms import Form, Lexicon, raw_whitespace
 from veil.engine.residue import NAME_KINDS, Residue
 from veil.text.aho import Hit, PatternIndex
 from veil.text.containment import PreparedText
+from veil.text.normalize import hyphen_breaks, join_breaks
 from veil.text.skeleton import ACCENT_FOLD, has_accent, skeleton
 
 
@@ -145,23 +146,38 @@ class Matcher:
         hits = self._index.find(mapped.prepared)
         hits.sort(key=lambda h: (h.start, -(h.end - h.start), h.pattern))
         views: dict[Hit, str] = {}  # folded hits only → the skeleton each was found in
+        blocked: dict[int, list[tuple[int, int]]] = {}  # form index → spans it must not touch
         if self._folded:  # nothing below this line costs anything when no name opts in
-            hits, views = self._add_folded(text, hits)
-        protected = [(h.start, h.end) for h in self._protected.find(mapped.prepared)]
+            hits, views, blocked = self._add_folded(text, hits)
+        hits = [h for h in hits if mapped.to_raw(h.start, h.end) is not None]  # no split character
+        ends = _Ends(hits)
+        protected = [  # never_translate / never_reverse
+            (h.start, h.end)
+            for h in self._protected.find(mapped.prepared)
+            if not ends.glued(text, h)
+        ]
         usable = [
             h
             for h in hits
-            if not overlaps_any(h.start, h.end, protected)  # never_translate / never_reverse
-            and mapped.to_raw(h.start, h.end) is not None  # never split a character
+            if not overlaps_any(h.start, h.end, protected)
+            and not overlaps_any(h.start, h.end, blocked.get(h.pattern, ()))
         ]
         distances = None
         if use_context and any(self.forms[h.pattern].entity.contexts for h in usable):
             # Unit distances over the spans the unguarded forms replace (context.py).
-            distances = Distances(
-                len(text),
-                _greedy(h for h in usable if not self.forms[h.pattern].entity.contexts),
-            )
+            unguarded = [h for h in usable if not self.forms[h.pattern].entity.contexts]
+            distances = Distances(len(text), _greedy(_unglued(text, unguarded, views)))
         keyword_spans: dict[str, list] = {}
+
+        def in_context(hit: Hit) -> bool:
+            entity = self.forms[hit.pattern].entity
+            return not use_context or context_near(
+                mapped.prepared, hit.start, hit.end, entity, distances, keyword_spans
+            )
+
+        if any(_crosses_break(views.get(h, text), h) for h in usable):
+            # Only a match that will really be replaced may keep a break from being joined.
+            usable = _unglued(text, [h for h in usable if in_context(h)], views)
         chosen: list[RawMatch] = []
         cursor = 0
         for hit in usable:
@@ -170,48 +186,52 @@ class Matcher:
             # A folded hit takes its case pattern from the skeleton, not the look-alikes.
             found = (views.get(hit, text) if views else text)[hit.start : hit.end]
             form = self.forms[hit.pattern]
-            if use_context and not context_near(
-                mapped.prepared, hit.start, hit.end, form.entity, distances, keyword_spans
-            ):
+            if not in_context(hit):
                 continue
             raw_span = mapped.to_raw(hit.start, hit.end)
             if raw_span is None:  # filtered above; kept as a guard
                 continue
             # NFKC turns a no-break space into a space: give the raw whitespace back first.
             found = raw_whitespace(found, raw[raw_span[0] : raw_span[1]])
+            # A hyphenated line break inside the match is not kept: the fake is one word (#35).
+            found = join_breaks(found)
             chosen.append(RawMatch(raw_span[0], raw_span[1], form, form.variant.fake_for(found)))
             cursor = hit.end
         return chosen
 
-    def _add_folded(self, text: str, strict: list[Hit]) -> tuple[list[Hit], dict[Hit, str]]:
-        """`strict` plus the hits found only in a skeleton, and hit → skeleton for those.
+    def _add_folded(
+        self, text: str, strict: list[Hit]
+    ) -> tuple[list[Hit], dict[Hit, str], dict[int, list[tuple[int, int]]]]:
+        """`strict` plus the hits found only in a skeleton, hit → skeleton for those, and form
+        index → spans that form must not touch.
 
         A never_translate phrase seen in a skeleton blocks the forms searched with those folds
         (strict and folded hits), never the forms of another fold group.
         """
         seen = set(strict)
         views: dict[Hit, str] = {}
-        blocked: dict[int, list[tuple[int, int]]] = {}  # form index → spans
+        phrases: list[tuple[list[int], str, list[Hit]]] = []
         for folds, index, ids in self._folded:
             view = skeleton(text, folds)
             if view == text:
                 continue
             hay = PreparedText.from_normalized(view)
-            spans = [(h.start, h.end) for h in self._protected.find(hay)]
-            if spans:
-                blocked.update(dict.fromkeys(ids, spans))
+            if spans := self._protected.find(hay):
+                phrases.append((ids, view, spans))
             for h in index.find(hay):
                 hit = Hit(h.start, h.end, ids[h.pattern])
                 if hit not in seen:
                     views[hit] = view
-        hits = [
-            h
-            for h in (*strict, *views)
-            if not overlaps_any(h.start, h.end, blocked.get(h.pattern, ()))
-        ]
+        hits = [*strict, *views]
+        ends = _Ends(hits)
+        blocked = {
+            i: [(h.start, h.end) for h in spans if not ends.glued(view, h)]
+            for ids, view, spans in phrases
+            for i in ids
+        }
         # Same span: a strict hit beats a folded one, then lexicon order.
         hits.sort(key=lambda h: (h.start, -(h.end - h.start), h in views, h.pattern))
-        return hits, views
+        return hits, views, blocked
 
     def protected(self, raw: str) -> list[tuple[int, int]]:
         """Raw spans of the never_translate / never_reverse phrases in `raw`."""
@@ -395,6 +415,36 @@ def _segments(raw: str):
         pos = run_end
     for start, end in _clusters(raw[pos:]):
         yield pos + start, pos + end, False
+
+
+def _crosses_break(text: str, hit: Hit) -> bool:
+    return bool(hyphen_breaks(text[hit.start : hit.end]))
+
+
+class _Ends:
+    """Where the given hits start and end, to judge the hyphenated line breaks between them."""
+
+    __slots__ = ("ends", "starts")
+
+    def __init__(self, hits: list[Hit]) -> None:
+        self.starts = {h.start for h in hits}
+        self.ends = {h.end for h in hits}
+
+    def glued(self, text: str, hit: Hit) -> bool:
+        """True when `hit` joins a line break that has a complete match on each side (#35).
+
+        "jane-⏎doe" holds two names, not "janedoe". Joining them would delete a line break from
+        code, and would hide a longer match such as "doe_j" that starts after the break."""
+        return any(
+            hit.start + start in self.ends and hit.start + end in self.starts
+            for start, end in hyphen_breaks(text[hit.start : hit.end])
+        )
+
+
+def _unglued(text: str, hits: list[Hit], views: dict[Hit, str]) -> list[Hit]:
+    """`hits` without those that join two complete matches; a folded hit is read in its view."""
+    ends = _Ends(hits)
+    return [h for h in hits if not ends.glued(views.get(h, text), h)]
 
 
 def _greedy(hits) -> list[tuple[int, int]]:

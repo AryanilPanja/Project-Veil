@@ -84,12 +84,11 @@ Ask the maintainer before picking up P1.
 Self-contained unless the issue is labelled `needs design` (still claim them first):
 
 - **Engine coverage** (each needs a short design note first, since most raise false-positive
-  risk): a name split by a hyphenated line break (#35, in review), Indic case endings glued to a name
-  (#36, in review).
+  risk): Indic case endings glued to a name (#36, in review).
 - **Persona check:** take name folding into account (#79).
 - **Clipboard:** cover the PRIMARY selection (middle-click paste) (#40).
 
-Recently done: look-alike letters and accents in names, opt-in (#37), Klipper cleanup after a Deny or
+Recently done: names split by a hyphenated line break (#35), look-alike letters and accents in names, opt-in (#37), Klipper cleanup after a Deny or
 an error (#39), the restore key switching both ways (#72), actions pinned to commit SHAs and a dependency audit in CI (#32, #33), the
 `never_reverse` warning (#34), exception hooks installed before anything else (#38), the public
 getting-started guide (#41), and branch coverage at 100% for the hardening, engine compose/load,

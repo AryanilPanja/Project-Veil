@@ -40,6 +40,10 @@ The persona in these screenshots is the synthetic one from the test suite.
 - Matching is Unicode-aware: case-insensitive, robust to invisible characters and full-width
   letters, and handles Indic scripts and Hangul correctly, including decomposed (NFD) text as
   macOS produces it (names inside longer words are not matched).
+- A name split by a hyphenated line break (`Jane Do-` / `e`, as text copied from a PDF has it)
+  is matched when the letters on both sides of the break are lowercase Latin. The fake is
+  written on one line, so restoring gives `Jane Doe` without the break. A break between two
+  complete names (`jane-` / `doe`) stays, and each name is replaced.
 - Failures are **fail-closed**: on any error veil blocks or clears rather than sending real data.
 
 ## Platform support
