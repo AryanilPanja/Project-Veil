@@ -11,6 +11,8 @@ Checks, each printed as one line:
 Exit code: 0 if everything that can be checked is fine, otherwise the code of the first failure.
 """
 
+import sys
+
 from veil import paths, ui
 from veil.crypto.keystore import KeyBackend, KeyStore
 from veil.errors import VeilError
@@ -71,7 +73,8 @@ def persona_status(
 
 def _describe_key(backend: KeyBackend | None) -> str:
     if backend is KeyBackend.KEYRING:
-        return "desktop keyring (Secret Service)"
+        store = "login Keychain" if sys.platform == "darwin" else "Secret Service"
+        return f"desktop keyring ({store})"
     if backend is KeyBackend.FILE:
         return "passphrase file"
     return "not set up"
