@@ -171,7 +171,8 @@ def notification(outcome: Outcome) -> Message:
             )
         return Message(
             f"veil: {outcome.total} restored",
-            f"{detail}\nThe clipboard now holds your real details.{note}",
+            f"{detail}\nThe clipboard now holds your real details. "
+            f"Restore again to switch back.{note}",
         )
     where = "selection sanitized" if outcome.action is Action.FROM_SELECTION else "sanitized"
     found = f"{outcome.total} replaced" if outcome.total else "no personal details found"

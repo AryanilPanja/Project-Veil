@@ -81,7 +81,10 @@ SNAPSHOTS = [
         Outcome(Action.RESTORE, replaced={"name": 2, "person_name": 1}),
         ["veil: restored 3 detail(s) (name 2, person 1)"],
         Message(
-            "veil: 3 restored", "name 2, person 1\nThe clipboard now holds your real details.", N
+            "veil: 3 restored",
+            "name 2, person 1\nThe clipboard now holds your real details. "
+            "Restore again to switch back.",
+            N,
         ),
     ),
     (
