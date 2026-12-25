@@ -187,6 +187,8 @@ class TestSanitize:
         data = {"public.png": png, other: b"x"}
         monkeypatch.setattr(pasteboard, "_pool", nullcontext)
         monkeypatch.setattr(pasteboard, "_pasteboard", lambda: 1)
+        monkeypatch.setattr(pasteboard, "_change_count", lambda board: 1)
+        monkeypatch.setattr(pasteboard, "_cocoa_multithreaded", lambda: None)
         monkeypatch.setattr(pasteboard, "_types", lambda board: list(data))
         monkeypatch.setattr(pasteboard, "_written_by_veil", lambda board: False)
         monkeypatch.setattr(pasteboard, "_read_data", lambda b, uti, **kw: data[uti])
@@ -210,6 +212,8 @@ class TestSanitize:
         png, _ = build_png()
         monkeypatch.setattr(pasteboard, "_pool", nullcontext)
         monkeypatch.setattr(pasteboard, "_pasteboard", lambda: 1)
+        monkeypatch.setattr(pasteboard, "_change_count", lambda board: 1)
+        monkeypatch.setattr(pasteboard, "_cocoa_multithreaded", lambda: None)
         monkeypatch.setattr(pasteboard, "_types", lambda board: ["public.png", pasteboard.SOURCE])
         monkeypatch.setattr(pasteboard, "_written_by_veil", lambda board: False)
         monkeypatch.setattr(pasteboard, "_read_data", lambda b, uti, **kw: png)

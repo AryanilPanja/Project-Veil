@@ -218,7 +218,7 @@ def error_notification(
     safe_message: str, scrub: Scrub | None, history: Forget | None = None
 ) -> Message:
     """After an error (M2.5). `safe_message` is value-free (a VeilError's message or a class
-    name); `scrub` is what fail_closed did, None for restore (nothing to protect)."""
+    name); `scrub` is what fail_closed did, None when a failed restore left the clipboard alone."""
     detail = f"({_plain(safe_message)})"
     if scrub is None:
         summary, body = "veil error: nothing restored", "The clipboard is unchanged."

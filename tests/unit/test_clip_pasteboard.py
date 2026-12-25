@@ -5,15 +5,21 @@ pasteboard, so it is opt-in (macOS and VEIL_TEST_PASTEBOARD=1) and puts back the
 clipboard string afterwards. Synthetic text only.
 """
 
+import contextlib
 import os
 import struct
 import sys
+import threading
+from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
 from tests.unit.test_imagemeta import build_png
+from veil import cli
+from veil.clip import commands, macwatch, pasteboard
 from veil.clip import io as clipio
-from veil.clip import pasteboard
+from veil.clip import pasteboard as pb
 from veil.clip.imagemeta import ImageFormat, strip
 from veil.clip.io import ClipContent, Kind, Selection, classify, detect, plain_only
 from veil.clip.pasteboard import (
@@ -24,7 +30,8 @@ from veil.clip.pasteboard import (
     PasteboardClipboard,
     map_types,
 )
-from veil.errors import ClipboardError, ImageError
+from veil.errors import ClipboardError, ClipboardTimeoutError, ImageError
+from veil.exitcodes import ExitCode
 
 SYNTHETIC = "Hi, I'm Jane Doe (jane.doe@xyz.example.test)\n"
 
@@ -311,6 +318,256 @@ live = pytest.mark.skipif(
     sys.platform != "darwin" or os.environ.get("VEIL_TEST_PASTEBOARD") != "1",
     reason="real pasteboard: macOS with VEIL_TEST_PASTEBOARD=1",
 )
+
+
+class TestReadTimeout:
+    """A lazy owner that never answers (fakes only: no real pasteboard)."""
+
+    @pytest.fixture
+    def owner(self, monkeypatch):
+        """A fake pasteboard whose string read blocks while `owner.hung` is set."""
+
+        class Owner:
+            hung = True
+            release = threading.Event()
+            written: ClassVar[list[str]] = []
+            types: ClassVar[list[str]] = ["public.utf8-plain-text"]
+            count = 1
+            pooled: ClassVar[list[threading.Thread]] = []
+            readers: ClassVar[list[threading.Thread]] = []
+
+        @contextlib.contextmanager
+        def pool():
+            Owner.pooled.append(threading.current_thread())
+            yield
+
+        def msg(obj, selector, *args, **_kwargs):
+            if selector == "changeCount":
+                return Owner.count
+            if selector == "stringForType:" and args[0] == "public.utf8-plain-text":
+                Owner.readers.append(threading.current_thread())
+                if Owner.hung:
+                    Owner.release.wait()
+                return 1
+            if selector == "lengthOfBytesUsingEncoding:":
+                return 9
+            return 0
+
+        monkeypatch.setattr(pb, "READ_TIMEOUT_SECONDS", 0.05)
+        monkeypatch.setattr(pb, "_pool", pool)
+        monkeypatch.setattr(pb, "_cocoa_multithreaded", lambda: None)
+        monkeypatch.setattr(pb, "_stuck", [])
+        monkeypatch.setattr(pb, "_pasteboard", lambda: 1)
+        monkeypatch.setattr(pb, "_types", lambda _board: list(Owner.types))
+        monkeypatch.setattr(pb, "_ns_string", lambda text: text)
+        monkeypatch.setattr(pb, "_msg", msg)
+        monkeypatch.setattr(pb, "_copy_utf8", lambda _s, _n: "synthetic")
+
+        def write(_board, _text):
+            Owner.written.append("write_text")
+            Owner.count += 1
+
+        def clear(_board, _selection=None):
+            Owner.written.append("clear")
+            Owner.types.clear()
+            Owner.count += 1
+
+        monkeypatch.setattr(pb.PasteboardClipboard, "write_text", write)
+        monkeypatch.setattr(pb.PasteboardClipboard, "clear", clear)
+        Owner.types[:] = ["public.utf8-plain-text"]
+        yield Owner
+        # Finish the abandoned threads while the fakes are still in place.
+        Owner.release.set()
+        for thread in threading.enumerate():
+            if thread.name == "veil-pasteboard-read":
+                thread.join(5)
+
+    def test_reads_run_on_a_worker_thread_inside_its_own_pool(self, owner):
+        owner.hung = False
+        assert pb.PasteboardClipboard().read().text == "synthetic"
+        (reader,) = owner.readers
+        assert reader is not threading.current_thread()
+        assert reader in owner.pooled
+
+    def test_a_new_copy_after_a_hang_is_read_normally(self, owner):
+        board = pb.PasteboardClipboard()
+        with pytest.raises(ClipboardError, match="did not answer"):
+            board.read()
+        owner.hung = False
+        owner.count += 1  # another app copied; the old thread is still stuck
+        assert board.read().text == "synthetic"
+
+    def test_the_same_change_count_fails_at_once(self, owner):
+        board = pb.PasteboardClipboard()
+        with pytest.raises(ClipboardError, match="did not answer"):
+            board.read()
+        owner.hung = False
+        with pytest.raises(ClipboardError, match="still holding"):
+            board.read()
+        assert len(owner.readers) == 1
+
+    def test_at_the_cap_no_thread_is_started_until_one_returns(self, owner):
+        board = pb.PasteboardClipboard()
+        for _ in range(pb.MAX_STUCK_READERS):
+            owner.count += 1
+            with pytest.raises(ClipboardError, match="did not answer"):
+                board.read()
+        owner.hung = False
+        owner.count += 1
+        with pytest.raises(ClipboardError, match="still holding"):
+            board.read()
+        assert len(owner.readers) == pb.MAX_STUCK_READERS
+        owner.release.set()  # the hung apps answer or quit
+        for thread, _ in pb._stuck:
+            thread.join(5)
+        assert board.read().text == "synthetic"
+
+    def test_a_result_after_the_timeout_is_dropped(self, monkeypatch):
+        release = threading.Event()
+        workers = []
+
+        class Thread(threading.Thread):
+            def start(self):
+                workers.append(self)
+                super().start()
+
+        class LateEvent:
+            """The wait times out, and the worker then finishes before the caller goes on."""
+
+            def set(self):
+                pytest.fail("an abandoned result must not be stored")
+
+            def wait(self, _timeout):
+                # The worker is released only once the caller holds no result.
+                return False
+
+        class Lock:
+            """Lets the worker finish right after the caller has marked it abandoned."""
+
+            def __init__(self):
+                self._lock = threading.Lock()
+
+            def __enter__(self):
+                self._lock.acquire()
+
+            def __exit__(self, *_exc):
+                self._lock.release()
+                if threading.current_thread() is threading.main_thread():
+                    release.set()
+                    workers[0].join(5)
+
+        monkeypatch.setattr(pb, "_stuck", [])
+        monkeypatch.setattr(pb, "_pool", contextlib.nullcontext)
+        monkeypatch.setattr(pb, "_cocoa_multithreaded", lambda: None)
+        monkeypatch.setattr(
+            pb, "threading", SimpleNamespace(Thread=Thread, Lock=Lock, Event=LateEvent)
+        )
+        with pytest.raises(ClipboardError, match="did not answer"):
+            pb._bounded(lambda: release.wait(5) and "late", [1])
+        assert not workers[0].is_alive()
+
+    def test_the_scrub_never_asks_an_app_for_data(self, monkeypatch):
+        sent = []
+
+        def msg(_obj, selector, *_args, **_kwargs):
+            sent.append(selector)
+            return 1
+
+        monkeypatch.setattr(pb, "_pool", contextlib.nullcontext)
+        monkeypatch.setattr(pb, "_pasteboard", lambda: 1)
+        monkeypatch.setattr(pb, "_ns_string", lambda text: text)
+        monkeypatch.setattr(pb, "_msg", msg)
+        monkeypatch.setattr(pb.recent, "remember", lambda _text: None)
+        assert commands.fail_closed(pb.PasteboardClipboard()) is commands.Scrub.CLEARED
+        assert set(sent) == {"clearContents", "setString:forType:"}
+
+    def test_an_error_in_the_worker_reaches_the_caller(self, owner):
+        owner.hung = False
+        with pytest.raises(ClipboardError, match="too large"):
+            pb.PasteboardClipboard(limit=1).read()
+
+    def test_watcher_clears_the_clipboard_notifies_and_keeps_going(
+        self, owner, monkeypatch, capsys
+    ):
+        sent = []
+        board = pb.PasteboardClipboard()
+        monkeypatch.setattr("veil.clip.io.detect", lambda: board)
+        monkeypatch.setattr("veil.clip.notify.detect", lambda: SimpleNamespace(notify=sent.append))
+        # A copy, veil's own scrub, a second hung copy, veil's scrub.
+        counts = iter([1, 2, 3, 4, 5])
+        clock = iter([True, True, True, True, False])
+        codes = []
+
+        def on_copy():
+            if len(codes) == 2:
+                owner.types[:] = ["public.utf8-plain-text"]
+            codes.append(cli.sanitize_auto())
+
+        monkeypatch.setattr(macwatch, "CLOCK_CHECK_SECONDS", 0.0)
+        macwatch.run(
+            lambda: next(counts),
+            on_copy,
+            lambda: next(clock),
+            idle=lambda: 0.0,
+            sleep=lambda _s: None,
+        )
+        assert codes == [ExitCode.CLIPBOARD, ExitCode.OK, ExitCode.CLIPBOARD, ExitCode.OK]
+        assert len(owner.readers) == 2  # the scrubbed, empty pasteboard needed none
+        assert owner.written == ["write_text", "clear"] * 2
+        assert [m.summary for m in sent] == ["veil error: clipboard cleared"] * 2
+        err = capsys.readouterr().err
+        assert "clipboard cleared (fail closed)" in err
+        assert "synthetic" not in err
+        assert "/Users/" not in err
+
+    def test_a_copy_that_lands_before_the_read_is_the_one_recorded(self, owner, monkeypatch):
+        def types(_board):
+            owner.count = 2  # another app copies after the caller read the count
+            return list(owner.types)
+
+        monkeypatch.setattr(pb, "_types", types)
+        board = pb.PasteboardClipboard()
+        with pytest.raises(ClipboardTimeoutError, match="did not answer"):
+            board.read()
+        assert [count for _, count in pb._stuck] == [2]
+        with pytest.raises(ClipboardTimeoutError, match="still holding"):
+            board.read()
+        assert len(owner.readers) == 1
+
+    @pytest.mark.parametrize("already", [False, True])
+    def test_cocoa_is_made_multithreaded_only_when_needed(self, monkeypatch, already):
+        sent = []
+
+        def msg(_obj, selector, *_args, **_kwargs):
+            sent.append(selector)
+            return already if selector == "isMultiThreaded" else 1
+
+        monkeypatch.setattr(pb, "_pool", contextlib.nullcontext)
+        monkeypatch.setattr(pb, "_class", lambda _name: 1)
+        monkeypatch.setattr(pb, "_msg", msg)
+        pb._cocoa_multithreaded.__wrapped__()
+        started = [] if already else ["alloc", "init", "start", "release"]
+        assert sent == ["isMultiThreaded", *started]
+
+    def test_restore_key_timeout_clears_the_clipboard_and_notifies(
+        self, owner, monkeypatch, capsys
+    ):
+        sent = []
+        monkeypatch.setattr("veil.clip.io.detect", pb.PasteboardClipboard)
+        monkeypatch.setattr("veil.clip.history.detect", lambda: None)
+        monkeypatch.setattr("veil.clip.notify.detect", lambda: SimpleNamespace(notify=sent.append))
+        assert cli.main(["clip", "restore"]) == ExitCode.CLIPBOARD
+        assert owner.written == ["write_text", "clear"]
+        assert [m.summary for m in sent] == ["veil error: clipboard cleared"]
+        assert "unchanged" not in sent[0].body
+        err = capsys.readouterr().err
+        assert "clipboard cleared (fail closed)" in err
+        assert "unchanged" not in err
+
+    def test_hotkey_run_fails_closed(self, owner, monkeypatch):
+        monkeypatch.setattr("veil.clip.io.detect", pb.PasteboardClipboard)
+        assert cli.main(["clip", "sanitize", "--no-notify"]) == ExitCode.CLIPBOARD
+        assert owner.written == ["write_text", "clear"]
 
 
 @live
