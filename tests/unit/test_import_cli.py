@@ -7,6 +7,7 @@ and fast scrypt. The source file must come out byte-identical with the same mtim
 import hashlib
 import os
 import shutil
+import sys
 
 import pytest
 
@@ -504,6 +505,18 @@ class TestStatus:
         assert "unlock:      ok" in out
         assert_no_values(out)
         assert str(veil_home.config) not in out
+
+    @pytest.mark.parametrize(
+        ("platform", "key_store"), [("darwin", "login Keychain"), ("linux", "Secret Service")]
+    )
+    def test_names_the_platform_key_store(
+        self, veil_home, source, safe_host, monkeypatch, capsys, platform, key_store
+    ):
+        veil("persona", "import", str(source))
+        capsys.readouterr()
+        monkeypatch.setattr(sys, "platform", platform)
+        assert veil("persona", "status") == ExitCode.OK
+        assert f"key:         desktop keyring ({key_store})\n" in capsys.readouterr().out
 
     def test_backup_reported(self, veil_home, source, safe_host, capsys):
         veil("persona", "import", str(source))

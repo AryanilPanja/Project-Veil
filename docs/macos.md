@@ -149,6 +149,8 @@ RAM disk:
   copy path starts no subprocess. If they change, the full check runs again.
 - `XDG_RUNTIME_DIR` is honoured only where `/proc/self/mountinfo` exists; on macOS it is not,
   so the RAM disk is used.
+- `veil persona status` only looks (`mount`, `hdiutil info`): before first use it prints
+  `runtime dir: not mounted` and creates nothing.
 - No root needed. It stays mounted until you log out or eject it; the editor's files are
   deleted when the edit ends.
 

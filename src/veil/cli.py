@@ -90,13 +90,23 @@ def build_parser() -> argparse.ArgumentParser:
                 help="output format (default: text)",
             )
 
+    mac = sys.platform == "darwin"
     clip = commands.add_parser("clip", help="sanitize or restore the clipboard (plain text only)")
     clip_commands = clip.add_subparsers(dest="clip_command", metavar="SUBCOMMAND")
     for name, help_text in (
         ("sanitize", "real → fake: the clipboard, in place, as plain text only"),
-        ("from-selection", "real → fake: the highlighted text (PRIMARY) into the clipboard"),
+        (
+            "from-selection",
+            "no-op on macOS (no PRIMARY selection)"
+            if mac
+            else "real → fake: the highlighted text (PRIMARY) into the clipboard",
+        ),
         ("restore", "HUMAN-ONLY: fake → real in the clipboard; run again to switch back to fake"),
-        ("paste", "sanitize the clipboard, then paste it into the focused window (Alt+V)"),
+        (
+            "paste",
+            "sanitize the clipboard, then paste it into the focused window "
+            f"({'Option+V' if mac else 'Alt+V'})",
+        ),
     ):
         clip_cmd = clip_commands.add_parser(name, help=help_text)
         clip_cmd.add_argument(
@@ -106,7 +116,6 @@ def build_parser() -> argparse.ArgumentParser:
             "about in the terminal, or denied without one",
         )
 
-    mac = sys.platform == "darwin"
     toggle_key = "Control+Option+K" if mac else "Meta+Alt+K"
     on = commands.add_parser("on", help=f"veil ON: every copy is sanitized ({toggle_key})")
     off = commands.add_parser(
@@ -187,7 +196,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     paste = clip_commands.choices["paste"]
     paste.add_argument(
-        "--terminal", action="store_true", help="paste with Ctrl+Shift+V (terminals)"
+        "--terminal",
+        action="store_true",
+        help="no effect on macOS (terminals paste with Cmd+V too)"
+        if mac
+        else "paste with Ctrl+Shift+V (terminals)",
     )
     # Run by the copy watcher after every clipboard change (veil ON; ADR-0031): not listed.
     clip_commands.choices["sanitize"].add_argument(
@@ -721,6 +734,8 @@ def _macos_shortcuts_command(args: argparse.Namespace, chosen, shortcuts) -> int
     if args.remove:
         removed = shortcuts.remove_macos_shortcuts(chosen=chosen)
         ui.out(f"veil: removed {len(removed)} exported shortcut file(s)")
+        if removed:
+            ui.out("Shortcuts already imported stay in Shortcuts.app; delete them there.")
         return int(ExitCode.OK)
     if args.status:
         folder = shortcuts.macos_shortcuts_dir()
