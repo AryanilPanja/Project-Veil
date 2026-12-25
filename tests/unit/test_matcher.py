@@ -17,6 +17,7 @@ from veil.engine.matcher import Engine, Mapped, Matcher, _clusters
 from veil.persona.entities import flatten
 from veil.persona.schema import parse_persona
 from veil.persona.yamlio import load_yaml
+from veil.text.normalize import hyphen_breaks
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic_jane.yaml"
 ZWSP, SHY = chr(0x200B), chr(0x00AD)
@@ -312,6 +313,287 @@ def test_property_ascii_mapping_fast_path_equals_general(text, data):
         start = data.draw(st.integers(0, len(text) - 1))
         end = data.draw(st.integers(start + 1, len(text)))
         assert fast.to_raw(start, end) == ref_to_raw(start, end)
+
+
+# ── names split by a hyphenated line break (#35) ──────────────────────────────
+
+
+def lower_latin(ch: str) -> bool:
+    return "a" <= ch <= "z"
+
+
+def split_cases(forms) -> list[tuple[str, int]]:
+    """(form, i): `form` can be broken before index i, inside a word."""
+    return sorted(
+        (real, i)
+        for real in {f.variant.real for f in forms}
+        for i in range(1, len(real))
+        if lower_latin(real[i - 1]) and lower_latin(real[i])
+    )
+
+
+INDENT = st.text(alphabet=" \t", max_size=8)
+BREAK = st.tuples(st.sampled_from(["-", "\u2010"]), st.sampled_from(["\n", "\r\n"]), INDENT).map(
+    "".join
+)
+
+
+def expected_split(lex, translate, direction: str, before: str, brk: str, after: str) -> str:
+    """What a form cut into `before` and `after` should become: two complete names stay two."""
+    forms = getattr(lex, direction)
+    skip = lex.never_translate | (lex.never_reverse if direction == "reverse" else frozenset())
+    left, right = (reference.matches(part, forms, skip)[1] for part in (before, after))
+    if left and right and left[-1].end == len(before) and right[0].start == 0:
+        return translate(before) + brk + translate(after)
+    whole = translate(before + after)
+    # A context-guarded form alone is left as it is, and so is its break.
+    return before + brk + after if whole == before + after else whole
+
+
+@pytest.mark.parametrize("direction", ["forward", "reverse"])
+def test_every_split_of_every_form_translates_like_the_unbroken_form(lex, engine, direction):
+    """Except where the break falls between two complete names: those stay two names."""
+    translate = getattr(engine, direction)
+    cases = split_cases(getattr(lex, direction))
+    assert cases
+    kept = 0
+    for real, i in cases:
+        expected = expected_split(lex, translate, direction, real[:i], "-\n  ", real[i:])
+        assert translate(real[:i] + "-\n  " + real[i:]) == expected, (real, i)
+        kept += "-\n  " in expected
+    assert 0 < kept < len(cases)  # both kinds of split occur
+
+
+@settings(max_examples=300)
+@given(data=st.data(), brk=BREAK, direction=st.sampled_from(["forward", "reverse"]))
+def test_property_split_form_translates_like_the_unbroken_form(lex, engine, data, brk, direction):
+    real, i = data.draw(st.sampled_from(split_cases(getattr(lex, direction))))
+    before, after = "zq \ufb01 report:\t", ";\r\nnotes  wrap-\nped"
+    translate = getattr(engine, direction)
+    expected = expected_split(lex, translate, direction, real[:i], brk, real[i:])
+    assert translate(before + real[:i] + brk + real[i:] + after) == before + expected + after
+
+
+BREAKS = ["-\n", "-\r\n", "-\n  ", "-\r\n\t", "\u2010\n", "-\u200b\n"]
+
+
+@pytest.mark.parametrize("brk", BREAKS)
+@pytest.mark.parametrize(
+    ("real", "fake"),
+    [
+        ("jane{}doe", "alex{}smith"),
+        ("doe{}jane", "smith{}alex"),
+        ("- jane{}doe: 1", "- alex{}smith: 1"),
+        ("jane{}doe_j", "alex{}smith_a"),  # the initial after the longer match goes too
+        ("jane{}doe{}jane", "alex{}smith{}alex"),
+    ],
+)
+def test_a_break_between_two_complete_names_is_kept(lex, engine, brk, real, fake):
+    real, fake = real.replace("{}", brk), fake.replace("{}", brk)
+    assert engine.forward(real) == reference.forward(real, lex) == fake
+    assert engine.reverse(fake) == reference.reverse(fake, lex) == real
+
+
+@pytest.mark.parametrize("brk", BREAKS)
+@pytest.mark.parametrize(
+    ("text", "expected"), [("Jane Do{}e", "Alex Smith"), ("jan{}edoe", "alexsmith")]
+)
+def test_a_break_inside_a_name_is_still_joined(lex, engine, brk, text, expected):
+    text = text.replace("{}", brk)
+    assert engine.forward(text) == reference.forward(text, lex) == expected
+
+
+def test_one_complete_side_is_not_enough_to_keep_the_break(lex, engine):
+    assert engine.reverse("alex-\ns") == reference.reverse("alex-\ns", lex) == "janed"
+
+
+RUBY = """
+version: "1"
+person:
+  full_name: { real: Ruby Quill, fake: Opal Marsh }
+  first_name: { real: Ruby, fake: Opal, fold: [confusables] }
+  last_name: { real: Quill, fake: Marsh, fold: [confusables] }
+"""
+
+
+def ruby(extra: str = ""):
+    return lexicon_from(RUBY + extra)
+
+
+@pytest.mark.parametrize("phrase", ["rubyquill", "rubyquill notes"])
+def test_a_protected_phrase_joined_over_a_break_does_not_hide_two_names(phrase):
+    lex = ruby(f"never_translate: [{phrase}]\n")
+    text = "ruby-\nquill notes"
+    assert Engine(lex).forward(text) == reference.forward(text, lex) == "opal-\nmarsh notes"
+
+
+def test_a_protected_phrase_split_inside_a_word_still_protects():
+    lex = ruby("never_translate: [ruby slippers]\n")
+    text = "ruby slip-\npers"
+    assert Engine(lex).forward(text) == reference.forward(text, lex) == text
+
+
+def test_a_name_that_its_context_rules_out_does_not_keep_the_break():
+    """Keeping the break there would leave the real last name in the text."""
+    lex = lexicon_from(
+        RUBY.replace("real: Quill, fake: Marsh,", "real: Quill, fake: Marsh, contexts: [ssh],")
+    )
+    for text, expected in [
+        ("ruby-\nquill", "opalmarsh"),
+        ("ssh ruby-\nquill", "ssh opal-\nmarsh"),
+    ]:
+        assert Engine(lex).forward(text) == reference.forward(text, lex) == expected
+
+
+def test_two_look_alike_names_around_a_break_stay_two():
+    lex = ruby()
+    text = "rub\u0443-\nquill"  # Cyrillic y next to the break
+    assert Engine(lex).forward(text) == reference.forward(text, lex) == "opal-\nmarsh"
+
+
+@settings(max_examples=500)
+@given(
+    st.lists(
+        st.sampled_from(
+            [
+                "a",
+                "e",
+                "A",
+                "1",
+                "ß",
+                "é",
+                "а",
+                " ",
+                "\t",
+                "\xa0",
+                "-",
+                "‐",
+                "‑",
+                "\n",
+                "\r\n",
+                "\r",
+                "-\n",
+                "-\r\n",
+                "\u200b",
+                "\u200d",
+                "\xad",
+                "\x0c",
+                "\x1f",
+            ]
+        ),
+        max_size=30,
+    ).map("".join)
+)
+def test_property_both_break_finders_agree(text):
+    """The reference reads the line-break rule on its own; the two must not drift apart."""
+    assert hyphen_breaks(text) == reference._breaks(text)
+
+
+BROKEN_PIECES = st.lists(
+    st.tuples(
+        st.one_of(REAL_BITS, FILLER, NASTY, st.sampled_from(["Do", "e", "Ja", "ne", "nald"])),
+        st.one_of(SEPARATORS, BREAK),
+    ),
+    max_size=14,
+)
+
+
+@settings(max_examples=300)
+@given(BROKEN_PIECES)
+def test_property_matches_reference_with_line_breaks(lex, engine, parts):
+    text = joined(parts)
+    assume(unicodedata.normalize("NFKC", text) == text)
+    assert engine.forward(text) == reference.forward(text, lex)
+    assert engine.reverse(text) == reference.reverse(text, lex)
+
+
+def test_split_name_round_trip_loses_only_the_break(engine):
+    out = engine.forward("Hi Jane Do-\ne, bye")
+    assert out == "Hi Alex Smith, bye"
+    assert engine.reverse(out) == "Hi Jane Doe, bye"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Jane\xa0Do-\ne", "Alex Smith"),
+        ("Jane Do-\n\xa0\u3000e", "Alex Smith"),
+        ("Jane Do-\xa0\n\xa0e", "Alex Do- \n e"),  # space before the newline: not joined
+        (FW_J + "ane Do-\n\uff45", "Alex Smith"),  # full-width J and e
+        ("Jane Do-\u200b\ne", "Alex Smith"),
+        ("Jane Do\u00ad-\ne", "Alex Smith"),
+        ("Jane Do-\n\u200de", "Alex Smith"),
+    ],
+)
+def test_split_name_next_to_nfkc_changing_characters(lex, engine, text, expected):
+    out = unicodedata.normalize("NFKC", engine.forward(text))
+    assert out == expected
+    assert out == unicodedata.normalize("NFKC", reference.forward(text, lex))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Jane Do-\ne",
+        "Jane Do-\r\ne",
+        "Jane Do-\n \t e",
+        "Ja-\r\n  ne Do-\n\te and Jane Do-\ne",
+        "ab-\ncd Jane ab-\r\n  cd Doe",
+    ],
+)
+def test_engine_matches_reference_across_breaks(lex, engine, text):
+    assert engine.forward(text) == reference.forward(text, lex)
+    assert engine.reverse(text) == reference.reverse(text, lex)
+
+
+@pytest.mark.parametrize("hyphen", ["\uff0d", "\ufe63", "\u2011"])
+def test_split_name_at_a_compatibility_hyphen(lex, engine, hyphen):
+    text = f"Jane Do{hyphen}\ne"
+    assert engine.forward(text) == "Alex Smith"
+    assert reference.forward(text, lex) == "Alex Smith"
+
+
+def test_split_name_in_non_nfkc_text(engine):
+    assert engine.forward("\ufb01le Jane Do-\r\n  e") == "\ufb01le Alex Smith"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "well-\nknown",
+        "Do-\nE",
+        "Do--\ne",
+        "Do-\n\ne",
+        "Do-\n2",
+        "Ja\n- ne",
+        "tur-\nmoil",
+    ],
+)
+def test_line_break_false_positives_are_untouched(engine, text):
+    assert engine.forward(text) == text
+
+
+@pytest.mark.parametrize("tail", [" Do-\nE", " Do--\ne", " Do-\n\ne", " Do-\n2"])
+def test_line_break_does_not_complete_a_name(engine, tail):
+    assert engine.forward("Jane" + tail) == "Alex" + tail
+
+
+def test_a_hyphen_still_ends_a_word_at_a_line_break(engine):
+    """A break does not take away the boundary the hyphen already gives."""
+    assert engine.forward("Jane Doe-\nnald") == "Alex Smith-\nnald"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("Jane-\nsmith", "Alex-\nsmith"), ("x-\njane", "x-\nalex"), ("win-\ndoe", "win-\nsmith")],
+)
+def test_name_next_to_a_line_break_still_matches(engine, text, expected):
+    assert engine.forward(text) == expected
+    assert reference.forward(text, engine.lexicon) == expected
+
+
+def test_list_item_is_not_joined_to_the_line_above(engine):
+    assert engine.forward("notes\n- Jane") == "notes\n- Alex"
 
 
 # ── counted translation (M2.2: per-category counts for notifications) ─────────

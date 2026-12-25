@@ -230,8 +230,13 @@ The hotkeys always use your real setup, not this throwaway folder.
 - What an image shows, and files you upload, pass through unchanged.
 - veil only knows the details in your persona; an unlisted name passes through.
 - Look-alike (homoglyph) letters and accents match only in names that set `fold` (section 4).
-- Hyphenated names, glued Indic case endings and PRIMARY paste are open design issues: see [ROADMAP.md](../../ROADMAP.md), issues
-  [#35](https://github.com/AryanilPanja/Project-Veil/issues/35),
+- Hyphenated names are only partly handled. A name split by a hyphenated line break is matched
+  only when the letters on both sides of the break are lowercase (`Do-` / `e`), and restoring it
+  does not bring the break back. When there is a complete name on each side (`jane-` / `doe`), both
+  are replaced and the break stays.
+- A name that itself contains a hyphen (`smith-jones`) is not matched as such when a line breaks
+  at that hyphen (`smith-` / `jones`), because joining the lines removes the hyphen.
+- Glued Indic case endings and PRIMARY paste are open design issues: see [ROADMAP.md](../../ROADMAP.md), issues
   [#36](https://github.com/AryanilPanja/Project-Veil/issues/36) and
   [#40](https://github.com/AryanilPanja/Project-Veil/issues/40).
 

@@ -22,6 +22,11 @@ Changes in the veil-macos fork of Project Veil by Aryanil Panja.
 
 - Opt-in matching of look-alike letters and accents in names (#37): `fold: [confusables, accents]`
   on a name field. Off by default. The reply restores the plain name, not the spoofed spelling.
+- Names split by a hyphenated line break (`Jane Do-` / `e`) are now matched (#35). The break is
+  joined only between lowercase Latin letters; the fake is written on one line, so a round trip
+  returns the name without the break. Spaces of any width may indent the second line, and
+  invisible characters around the break are ignored. A break between two complete names
+  (`jane-` / `doe`) is not joined: each name is replaced and the line break stays.
 - macOS support (`docs/macos.md`):
   - age key in the login Keychain (Security.framework through ctypes);
   - clipboard through NSPasteboard, with the nspasteboard.org marker types;
