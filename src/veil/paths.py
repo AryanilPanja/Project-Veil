@@ -48,17 +48,21 @@ def _xdg(variable: str, fallback: str) -> Path:
 # ── Runtime dir (tmpfs only) ──────────────────────────────────────────────────
 
 
-def runtime_base(read: TextReader = _read_text) -> Path:
+def runtime_base(
+    read: TextReader = _read_text, *, ramdisk_base: Callable[[], Path] | None = None
+) -> Path:
     """The validated base runtime directory (not yet the veil subdirectory).
 
     macOS has no tmpfs: without an explicit XDG_RUNTIME_DIR, the base is veil's verified
     RAM disk (ramdisk.py), made on first use. With XDG_RUNTIME_DIR set, the Linux checks run
     (tests inject a /proc reader); macOS has no /proc/self/mountinfo, so there the RAM disk is
     used as well, since nothing else can prove the directory is in memory.
+    `ramdisk_base` replaces that last step (`runtime_ready` looks without mounting).
     """
+    ramdisk_base = ramdisk_base or _ramdisk_base
     value = os.environ.get("XDG_RUNTIME_DIR", "").strip()
     if sys.platform == "darwin" and not value:
-        return _ramdisk_base()
+        return ramdisk_base()
     base = Path(value) if value and Path(value).is_absolute() else Path(f"/run/user/{os.getuid()}")
     try:
         info = base.lstat()
@@ -78,7 +82,7 @@ def runtime_base(read: TextReader = _read_text) -> Path:
         mountinfo = read("/proc/self/mountinfo")
     except FileNotFoundError:
         if sys.platform == "darwin":
-            return _ramdisk_base()
+            return ramdisk_base()
         raise UnsafeEnvironment("cannot check the runtime directory (no /proc)") from None
     fstype = filesystem_of(Path(os.path.realpath(base)), mountinfo)
     if fstype not in MEMORY_FILESYSTEMS:
@@ -86,6 +90,25 @@ def runtime_base(read: TextReader = _read_text) -> Path:
             "the runtime directory is not in memory (tmpfs); refusing to write plaintext there"
         )
     return base
+
+
+def runtime_ready(read: TextReader = _read_text) -> bool:
+    """`runtime_base`'s checks without creating or mounting anything, for diagnostics.
+
+    False: macOS has no RAM disk mounted yet (`runtime_base` makes it when needed).
+    """
+    mounted = True
+
+    def look() -> Path:
+        nonlocal mounted
+        from veil import ramdisk
+
+        point = ramdisk.inspect()
+        mounted = point is not None
+        return point or ramdisk.mount_point()
+
+    runtime_base(read, ramdisk_base=look)
+    return mounted
 
 
 def _ramdisk_base() -> Path:

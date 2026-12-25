@@ -101,13 +101,27 @@ def ensure(run: Runner | None = None) -> Path:
     device = mounted_device(point, run)
     if device is None:
         device = _create(point, run)
-    if not is_ram_backed(device, run):
-        raise UnsafeEnvironment(
-            "the runtime directory is not in memory (RAM disk); refusing to write plaintext there"
-        )
+    _check_ram_backed(device, run)
     identity = _identity(point)
     if identity is not None:
         _verified = (point, *identity)
+    return point
+
+
+def inspect(run: Runner | None = None) -> Path | None:
+    """Look without touching: the verified RAM disk, or None when none is mounted yet.
+
+    Runs only `mount` and `hdiutil info`. Raises where `ensure` would refuse.
+    """
+    point = mount_point()
+    _check_owned_dir(point.parent, "the per-user temporary directory")
+    run = run or _run
+    device = mounted_device(point, run)
+    if device is None:
+        if os.path.lexists(point):
+            _check_owned_dir(point, "the RAM disk mount point")
+        return None
+    _check_ram_backed(device, run)
     return point
 
 
@@ -148,6 +162,13 @@ def is_ram_backed(device: str, run: Runner | None = None) -> bool:
             if entity.get("dev-entry") in (device, whole):
                 return True
     return False
+
+
+def _check_ram_backed(device: str, run: Runner) -> None:
+    if not is_ram_backed(device, run):
+        raise UnsafeEnvironment(
+            "the runtime directory is not in memory (RAM disk); refusing to write plaintext there"
+        )
 
 
 def _create(point: Path, run: Runner) -> str:
