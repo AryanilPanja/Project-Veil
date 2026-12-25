@@ -32,7 +32,9 @@ restore will leave that phrase alone. The warning never blocks or changes the sa
 The result is computed in full before anything is written. Errors propagate to the caller,
 which runs `fail_closed` for sanitize and from-selection (M2.5, spec §4.4): the clipboard may
 still hold the real text the user believes is about to be sanitized. Restore errors leave the
-clipboard alone: it holds the fake text, nothing to protect (decision tracks §AP).
+clipboard alone: it holds the fake text, nothing to protect (decision tracks §AP). Two exceptions
+fail closed: an error while the restore key is going back to fake (`flip`), and a macOS read that
+timed out, where nobody knows which side the clipboard held (#75).
 """
 
 from collections.abc import Callable

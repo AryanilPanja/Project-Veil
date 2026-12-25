@@ -69,7 +69,8 @@ step works, the notification says the clipboard was NOT cleared: do not paste.
 The stuck thread stays until the source app answers or veil exits. The next copy gets a new
 thread, so copies from other apps are sanitized as usual. The watcher keeps at most 3 stuck
 threads. With 3 stuck, it clears every new copy at once, with the same notification, until one
-of those apps answers or quits. A hotkey run is a new process and is not affected.
+of those apps answers or quits. A hotkey run is a new process and reads normally, but while veil is ON
+with 3 threads stuck, the watcher clears its result too (#78).
 
 ## Clipboard history
 
