@@ -46,8 +46,8 @@ than risk you pasting the original. An error never switches veil OFF; only you d
 
 ## What it doesn't do (yet)
 - It covers **pasted** text, not typing directly into a chat box (a browser extension is planned).
-- Images and files pass through unchanged today (image metadata stripping is accepted and
-  lands with #19).
+- It doesn't change what an image shows, or files you upload. Copied PNG and JPEG images do lose
+  their metadata, such as location and device.
 - Middle-click paste (the PRIMARY selection) bypasses veil.
 - It only knows the details in your persona: an unlisted name passes through (name detection is
   planned).

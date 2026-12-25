@@ -169,9 +169,11 @@ While veil is ON:
 - **every** copy is sanitized, including copies meant for your own files or for a program that
   already shows your real details, such as Claude Code. Press Meta+Alt+E to get the real text back,
   and again to return to the fake text;
-- images, files and password-manager copies are left alone;
-- copied rich text with no plain-text version cannot be sanitized: you get a critical warning and
-  the original stays on the clipboard — do not paste it into a chat;
+- copied files and password-manager copies are left alone;
+- copied PNG and JPEG images lose their metadata (location, device, author); the picture itself is
+  not changed. Other image formats are left alone on Linux and converted to PNG on macOS;
+- copied HTML or RTF with no plain-text version is turned into plain text and sanitized. For any
+  other rich format you get a critical warning and the original stays: do not paste it into a chat;
 - notifications appear only when something was replaced or needs attention;
 - veil stays ON across a reboot until you switch it OFF;
 - `uv run veil on --for 2h` switches OFF by itself after two hours;
@@ -225,7 +227,7 @@ The hotkeys always use your real setup, not this throwaway folder.
 
 - Only text that is **copied and pasted** is covered; typing straight into a chat box is not.
 - Middle-click paste (the PRIMARY selection) bypasses veil; use Ctrl+V.
-- Images and file uploads pass through unchanged.
+- What an image shows, and files you upload, pass through unchanged.
 - veil only knows the details in your persona; an unlisted name passes through.
 - Look-alike (homoglyph) letters and accents match only in names that set `fold` (section 4).
 - Hyphenated names, glued Indic case endings and PRIMARY paste are open design issues: see [ROADMAP.md](../../ROADMAP.md), issues

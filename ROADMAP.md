@@ -6,7 +6,7 @@ maintainer's internal plan; it's updated when a milestone moves. **Every task be
 `v0.2`, `later`, `good first task`, `needs design`). To claim one, comment on it before you start,
 so two people don't build the same thing. Workflow and rules: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-_Last updated: 2026-11-29._
+_Last updated: 2026-12-25._
 
 ## Where things stand
 
@@ -17,8 +17,8 @@ _Last updated: 2026-11-29._
 | M2 | Clipboard: sanitize/restore, plain-text-only write-back, notifications, ask-before-send, fail-closed, clipboard-history cleanup | Done (Linux, KDE Plasma 6 / Wayland) |
 | M3 | veil ON/OFF (a copy watcher sanitizes every copy), agent-proof kill switch, KDE hotkeys, sanitize-and-paste | Done (Linux) |
 | **M4** | **Site test matrix → release v0.1.0** | Tools ready; the maintainer runs the matrix |
-| **macOS port** | Same features on macOS | Steps 1–3 merged; step 4 (agent-guard) in review |
-| v0.2.0 | Local proxy for Claude Code | Not started (design note first, #21) |
+| **macOS port** | Same features on macOS | Done; tested on macOS 27, Apple silicon |
+| v0.2.0 | Local proxy for Claude Code | Designed (#70), tried out with real Claude Code; not built yet |
 | v0.3 | Unknown-name detection (lightweight NER) | Proposed |
 
 ## Now: v0.1.0
@@ -36,8 +36,9 @@ then release notes and the `0.1.0` tag.
    RAM disk for plaintext, hardening, shortcuts (#18). **Merged** (#51); tested on macOS 27,
    Apple silicon.
 3. Images (metadata stripped) and rich-only text (converted, then sanitized) (#19). **Merged** (#52).
-4. `veil agent-guard` (Claude Code hooks and sandbox settings), on its own, last (#20). In review
-   (#53).
+4. `veil agent-guard` (Claude Code hooks and sandbox settings) (#20). **Merged** (#53).
+
+Open follow-up: clipboard read timeouts (#78).
 
 Rules for these: keep the required CI check name `lint + tests (Python 3.13)`; Linux behaviour
 unchanged unless a pull request says otherwise; tests for every backend with fakes, real-system
@@ -48,6 +49,9 @@ tests opt-in.
 Claude Code talks to a local proxy that translates every request (system prompt, messages, file
 contents, tool output) into the persona and reverse-translates the answers and tool calls, so the
 agent keeps working on your real files. Shares the engine and persona store with v0.1.
+
+**Full design, with examples and open questions: #70.** A throwaway version has run a 37-request
+session with real Claude Code without a rejection.
 
 | Step | Contents | Done when |
 |---|---|---|
@@ -62,8 +66,8 @@ never modify `thinking` / `redacted_thinking` blocks or signatures; history is a
 block once sent is re-sent byte-identical); pass unknown blocks, fields, headers and SSE events
 through, never drop or reorder them.
 
-Before P1 starts, a design note reconciles the proxy's kill switch with veil ON/OFF as v0.1
-built it (#21). Ask the maintainer before picking up P1.
+Decided in #21: the proxy follows veil ON/OFF, and a conversation keeps the mode it started in.
+Ask the maintainer before picking up P1.
 
 ## Later (open for discussion)
 
@@ -80,11 +84,13 @@ built it (#21). Ask the maintainer before picking up P1.
 Self-contained unless the issue is labelled `needs design` (still claim them first):
 
 - **Engine coverage** (each needs a short design note first, since most raise false-positive
-  risk): a name split by a hyphenated line break (#35), Indic case endings glued to a name (#36).
-- **Clipboard:** also remove the original from Klipper's history after a Deny or an error (#39);
-  cover the PRIMARY selection (middle-click paste) (#40).
+  risk): a name split by a hyphenated line break (#35, in review), Indic case endings glued to a name
+  (#36, in review).
+- **Persona check:** take name folding into account (#79).
+- **Clipboard:** cover the PRIMARY selection (middle-click paste) (#40).
 
-Recently done: actions pinned to commit SHAs and a dependency audit in CI (#32, #33), the
+Recently done: look-alike letters and accents in names, opt-in (#37), Klipper cleanup after a Deny or
+an error (#39), the restore key switching both ways (#72), actions pinned to commit SHAs and a dependency audit in CI (#32, #33), the
 `never_reverse` warning (#34), exception hooks installed before anything else (#38), the public
 getting-started guide (#41), and branch coverage at 100% for the hardening, engine compose/load,
 kill switch and persona edit modules.
