@@ -85,6 +85,7 @@ def _int_parser(low: int, high: int, *, allow_empty: bool):
 Text = Annotated[str, BeforeValidator(_none_to_empty)]
 TextList = Annotated[tuple[Text, ...], BeforeValidator(_to_tuple)]
 Flag = Annotated[bool, BeforeValidator(_none_to_false)]
+Folds = Annotated[tuple[Literal["confusables", "accents"], ...], BeforeValidator(_to_tuple)]
 OptPolicy = Annotated[Policy | None, BeforeValidator(_to_policy)]
 PolicyValue = Annotated[Policy, BeforeValidator(_to_policy)]
 YearNumber = Annotated[int | None, BeforeValidator(_int_parser(1, 10, allow_empty=True))]
@@ -119,6 +120,12 @@ class Pair(RedactedModel):
     enabled: Flag = True
 
 
+class NamePair(Pair):
+    """A person's name. Only names may opt in to folding (#37)."""
+
+    fold: Folds = ()
+
+
 class ListPair(RedactedModel):
     """Index-aligned lists: real[i] ↔ fake[i] (lengths are checked by the validator)."""
 
@@ -130,7 +137,7 @@ class LabPair(Pair):
     aliases: ListPair = Field(default_factory=ListPair)
 
 
-class PersonRef(Pair):
+class PersonRef(NamePair):
     relation: Text = ""
 
 
@@ -161,6 +168,7 @@ class Advisor(RedactedModel):
     fake: Text = ""
     title: Pair = Field(default_factory=Pair)
     forms: ListPair = Field(default_factory=ListPair)
+    fold: Folds = ()
 
 
 class Pet(RedactedModel):
@@ -180,13 +188,13 @@ class SensitiveEntry(RedactedModel):
 
 
 class Person(RedactedModel):
-    first_name: Pair = Field(default_factory=Pair)
-    short_name: Pair = Field(default_factory=Pair)
-    last_name: Pair = Field(default_factory=Pair)
-    full_name: Pair = Field(default_factory=Pair)
-    middle_name: Pair = Field(default_factory=Pair)
-    nicknames: _many(Pair) = ()
-    name_in_other_scripts: _many(Pair) = ()
+    first_name: NamePair = Field(default_factory=NamePair)
+    short_name: NamePair = Field(default_factory=NamePair)
+    last_name: NamePair = Field(default_factory=NamePair)
+    full_name: NamePair = Field(default_factory=NamePair)
+    middle_name: NamePair = Field(default_factory=NamePair)
+    nicknames: _many(NamePair) = ()
+    name_in_other_scripts: _many(NamePair) = ()
     gender: Pair = Field(default_factory=Pair)
     pronouns: Pair = Field(default_factory=Pair)
     date_of_birth: Pair = Field(default_factory=Pair)
@@ -233,7 +241,7 @@ class Education(RedactedModel):
 class Work(RedactedModel):
     employer: Pair = Field(default_factory=Pair)
     team: Pair = Field(default_factory=Pair)
-    manager: Pair = Field(default_factory=Pair)
+    manager: NamePair = Field(default_factory=NamePair)
     employee_id: Pair = Field(default_factory=Pair)
     role: Pair = Field(default_factory=Pair)
 

@@ -14,6 +14,9 @@
 #     If omitted, the section default applies (mostly SWAP; FPE for IDs; ASK for sensitive).
 #   - Short forms (≤ 3 characters) need `allow_short: true` or `contexts: [...]`, otherwise you get a warning (W101).
 #   - Lists (aliases, phrases, forms) are index-aligned: real[i] ↔ fake[i], equal lengths.
+#   - Name fields only (your names, people, work.manager, education.advisor): `fold: [confusables, accents]`
+#     also matches look-alike letters (Cyrillic/Greek inside a Latin word) and, for a form written without
+#     accents, accented spellings. Off by default. The fake is plain, so reverse gives your plain name back.
 
 version: 1
 fidelity: semantic          # semantic | loose | max  (doc/design/idea.md §3.2)

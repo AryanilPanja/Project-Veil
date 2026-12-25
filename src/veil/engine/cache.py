@@ -82,6 +82,7 @@ def encode(lexicon: Lexicon, key: str) -> bytes:
                     "contexts": list(entity.contexts),
                     "allow_short": entity.allow_short,
                     "meta": [list(pair) for pair in entity.meta],
+                    "fold": list(entity.fold),
                 }
             )
         return ref
@@ -160,6 +161,7 @@ def _entity(e: dict) -> Entity:
         contexts=tuple(str(c) for c in e["contexts"]),
         allow_short=bool(e["allow_short"]),
         meta=tuple((str(k), str(v)) for k, v in e["meta"]),
+        fold=tuple(str(f) for f in e["fold"]),
     )
 
 

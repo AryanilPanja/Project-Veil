@@ -167,6 +167,7 @@ def _to_entity(record: PairRecord) -> Entity | None:
         contexts=tuple(c for c in record.contexts if c.strip()),
         allow_short=record.allow_short,
         meta=record.meta,
+        fold=record.fold,
     )
 
 
@@ -184,6 +185,7 @@ def _merge(first: Entity, other: Entity) -> Entity:
         contexts=tuple(dict.fromkeys((*first.contexts, *other.contexts))),
         allow_short=first.allow_short or other.allow_short,
         meta=tuple(dict.fromkeys((*first.meta, *other.meta))),
+        fold=tuple(dict.fromkeys((*first.fold, *other.fold))),
     )
 
 

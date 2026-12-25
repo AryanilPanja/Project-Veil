@@ -47,6 +47,7 @@ class PairRecord:
     # index-aligned list at `list_path` (e.g. education[0].aliases).
     list_path: str = ""
     head_forms: int = 1
+    fold: tuple[str, ...] = ()  # opt-in matching folds, names only (#37)
 
     def form_path(self, index: int) -> str:
         """Field path of one form, for findings (e.g. education[0].aliases[1])."""
@@ -262,6 +263,7 @@ def _pair(
         contexts=pair.contexts,
         enabled=pair.enabled,
         meta=meta,
+        fold=getattr(pair, "fold", ()),
     )
 
 
@@ -291,6 +293,7 @@ def _advisor(advisor: Advisor, path: str) -> PairRecord:
         reals=(advisor.real, *advisor.forms.real),
         fakes=(advisor.fake, *advisor.forms.fake),
         list_path=child(path, "forms"),
+        fold=advisor.fold,
     )
 
 
@@ -351,4 +354,5 @@ def _with_forms(
         enabled=record.enabled,
         meta=record.meta,
         list_path=list_path,
+        fold=record.fold,
     )
